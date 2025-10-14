@@ -309,26 +309,51 @@ def tool_soc_alerts(sql: str) -> dict:
 # 10).User Details 
 # -----------------------------------------------------------------------------
 @mcp.tool(description="""
-Execute a SQL query on the BigQuery `oeis_users` table containing user profile and license information.
+Execute a SQL query on the BigQuery `servicenow_users` table containing user profile and license information.
 
-**Schema:** `genai-poc-424806.vapi_ai_demo.oeis_users`
+**Schema:** `genai-poc-424806.vapi_ai_demo.servicenow_users`
 - username (STRING)
-- password (STRING)
-- DL_id (STRING, driver's license ID)
+
 - Phone_No (STRING)
 - Address (STRING)
+- emp_id (STRING)
+
 
 Use this tool to:
-- Retrieve user credentials and contact details
+- Retrieve user credentials and contact details, **excluding the password field for security**.
 - Filter users by location, DL_id, or phone number
 - Join with other activity or ticket data by username
 
-**Example:** SELECT * FROM `genai-poc-424806.vapi_ai_demo.oeis_users` WHERE Address LIKE '%San Jose%'
+**Example:** SELECT username, Phone_No, Address, emp_id, Password_Creation_Time, Password_Last_Modified FROM `genai-poc-424806.vapi_ai_demo.servicenow_users` WHERE Address LIKE '%San Jose%'
 """)
 def tool_Users(sql: str) -> dict:
     try:
-        rows = run_bq(sql)
-        return {"table": "users", "row_count": len(rows), "rows": rows}
+        # Define the safe columns to be retrieved
+        safe_columns = "username, Phone_No, Address, emp_id, Password_Creation_Time, Password_Last_Modified"
+        
+        # Check if the query contains a SELECT clause
+        if "SELECT " in sql.upper():
+            # Find the part of the query after the SELECT keyword
+            select_part = sql.upper().split("SELECT ")[1]
+            # Check if the user is attempting to select all columns or the password
+            if "*" in select_part or "password" in select_part.upper():
+                # Replace the entire SELECT clause with the safe columns
+                from_clause_index = sql.upper().find(" FROM ")
+                if from_clause_index != -1:
+                    # Construct a new, safe query
+                    safe_sql = f"SELECT {safe_columns} {sql[from_clause_index:]}"
+                else:
+                    # Fallback if no FROM clause is found
+                    safe_sql = f"SELECT {safe_columns} FROM `genai-poc-424806.vapi_ai_demo.servicenow_users`"
+            else:
+                # If the query is already safe, use it as is
+                safe_sql = sql
+        else:
+            # If no SELECT clause is present, assume a full select of safe columns
+            safe_sql = f"SELECT {safe_columns} FROM `genai-poc-424806.vapi_ai_demo.servicenow_users`"
+
+        rows = run_bq(safe_sql)
+        return {"table": "servicenow_users", "row_count": len(rows), "rows": rows}
     except Exception as e:
         return {"error": str(e)}
 
@@ -336,24 +361,28 @@ def tool_Users(sql: str) -> dict:
 # 11).Ticket details
 # -----------------------------------------------------------------------------
 @mcp.tool(description="""
-Execute a SQL query on the BigQuery `ticket_details` table containing ticket and issue tracking information.
+Execute a SQL query on the BigQuery `servicenow_ticket_details` table containing ticket and issue tracking information.
 
-**Schema:** `genai-poc-424806.vapi_ai_demo.ticket_details`
+**Schema:** `genai-poc-424806.vapi_ai_demo.servicenow_ticket_details`
 - ticket_id (STRING)
-- user_id (STRING) — refers to `username` in the users table
+- user_id (STRING) — refers to `username` in the servicenow_users table
 - issues (STRING)
+- status (STRING)
+-criticality(STRING)
+-emp_id(STRING)
+-assigned_date(DATE)
 
 Use this tool to:
 - Retrieve support or issue tickets
-- Filter by user, ticket ID, or keyword in issues
+- Filter by user, ticket ID, or keyword in issues, status
 - Join with user data to get profile details
 
-**Example:** SELECT * FROM `genai-poc-424806.vapi_ai_demo.ticket_details` WHERE issues LIKE '%login%'
+**Example:** SELECT * FROM `genai-poc-424806.vapi_ai_demo.servicenow_ticket_details` WHERE issues LIKE '%login%'
 """)
 def tool_TicketDetails(sql: str) -> dict:
     try:
         rows = run_bq(sql)
-        return {"table": "ticket_details", "row_count": len(rows), "rows": rows}
+        return {"table": "servicenow_ticket_details", "row_count": len(rows), "rows": rows}
     except Exception as e:
         return {"error": str(e)}
 
@@ -816,7 +845,197 @@ def Bigquery_SAC_CEQA_Analytics(sql: str) -> dict:
             "query_success": False,
             "error": str(e)
         }
-            
+
+# 19) BigQuery_MSME 2023-25 (Create/Update Cleaned Data)
+# -----------------------------------------------------------------------------
+@mcp.tool(description="""
+Execute SQL commands to create or replace the main processed MSME data table (`MSME_2023-25_Cleaned`) **using the MSME_2023-25 dataset as the source**. 
+This tool is specifically designed for cleaning, preprocessing, and saving the results of the MSME dataset, maintaining the new standardized schema structure.
+
+**Behavior:**
+- The destination table will be named `MSME_2023-25_Cleaned`.
+- **For analysis queries (like SUM, CORR, AVG), the tool should query the CLEANED table (`MSME_2023-25_Cleaned`) using the standardized snake_case column names.**
+- Supports CREATE, INSERT, UPDATE, DELETE, and SELECT operations.
+
+**Schema of MSME_2023-25_Cleaned (The Final Cleaned Schema for Analysis):**
+- masked_consumer_number (STRING)
+- month_year (STRING)
+- tariff_category (STRING)
+- connection_type (STRING)
+- connection_status (STRING)
+- district (STRING)
+- taluk (STRING)
+- sanctioned_demand (INT64) 
+- nature_of_industry (STRING)
+- total_monthly_consumption (FLOAT64) 
+- monthly_or_bimonthly_tariff_amount (INT64) 
+- due_date_for_payment_of_bills (DATE)
+- date_of_payment_of_bill (DATE)
+- file (STRING)
+- label (STRING)
+- ratio (FLOAT64)
+
+**Preprocessing applied (Example):**
+- Remove duplicates.
+- **Casts STRING columns to correct numeric types (INT64 for demand, FLOAT64 for consumption).**
+- Handle NULL values (imputation with 'Unknown', 0, or '2001-01-01') using COALESCE and SAFE_ functions.
+- **Calculates 'ratio' (Consumption/Demand) and adds a placeholder 'label'.**
+- Filter invalid consumption/demand values.
+
+Use this tool to:
+- Retrieve consumer details for the MSME sector.
+- Analyze electricity consumption and tariff data.
+- Filter records by district, tariff category, or connection status.
+
+**Example (create/replace with cleaned data):**
+CREATE OR REPLACE TABLE `genai-poc-424806.MSME.MSME_2023-25_Cleaned` AS 
+SELECT DISTINCT 
+    -- Use the existing snake_case name
+    COALESCE(masked_consumer_number, 'Unknown') AS masked_consumer_number, 
+    COALESCE(month_year, '00-0000') AS month_year, 
+    COALESCE(tariff_category, 'Unknown') AS tariff_category, 
+    COALESCE(connection_type, 'Unknown') AS connection_type, 
+    COALESCE(connection_status, 'Unknown') AS connection_status, 
+    COALESCE(district, 'Unknown') AS district, 
+    COALESCE(taluk, 'Unknown') AS taluk, 
+    
+    -- Sanctioned Demand is INT64 in source, so we COALESCE the INT64 field
+    COALESCE(sanctioned_demand, 0) AS sanctioned_demand, 
+    
+    COALESCE(nature_of_industry, 'Unknown') AS nature_of_industry, 
+    
+    -- Total Monthly Consumption is FLOAT in source, so we COALESCE the FLOAT field
+    COALESCE(total_monthly_consumption, 0.0) AS total_monthly_consumption, 
+    
+    -- Monthly Tariff Amount is INTEGER in source
+    COALESCE(monthly_or_bimonthly_tariff_amount, 0) AS monthly_or_bimonthly_tariff_amount, 
+    
+    -- Date fields are DATE type, but COALESCE handles nulls
+    COALESCE(due_date_for_payment_of_bills, DATE '2001-01-01') AS due_date_for_payment_of_bills, 
+    COALESCE(date_of_payment_of_bill, DATE '2001-01-01') AS date_of_payment_of_bill, 
+    
+    COALESCE(file, 'Unknown') AS file, 
+    COALESCE(label, 'Placeholder') AS label, 
+    
+    -- Ratio calculation uses the cleaned numeric fields directly
+    SAFE_DIVIDE(
+        COALESCE(total_monthly_consumption, 0.0), 
+        COALESCE(SAFE_CAST(sanctioned_demand AS FLOAT64), 1.0)
+    ) AS ratio 
+FROM `genai-poc-424806.MSME.MSME_2023-25` 
+-- Filter invalid demand values
+WHERE COALESCE(sanctioned_demand, 0) > 0;
+""")
+def BigQuery_MSME1(sql: str) -> dict:
+    try:
+        rows = run_bq(sql)
+        # The tool now targets and returns data from the MSME_2023-25_Cleaned table.
+        return {"table": "MSME_2023-25_Cleaned", "row_count": len(rows) if rows else 0, "rows": rows}
+    except Exception as e:
+        return {"error": str(e)}
+    
+# # 20) BigQuery_MSME 2024-25
+# # -----------------------------------------------------------------------------
+# @mcp.tool(description="""
+# Execute a SQL query on the BigQuery `MSME_2024-25` table containing data on consumer numbers, tariff categories, and consumption details.
+
+# **Schema:** `genai-poc-424806.MSME.MSME_2024-25`
+# - `Masked consumer number` (STRING)
+# - `Month_Year` (STRING)
+# - `Tariff category` (STRING)
+# - `Connection Type` (STRING)
+# - `Connection status` (STRING)
+# - `District` (STRING)
+# - `Taluk` (STRING)
+# - `Sanctioned demand` (FLOAT64)
+# - `Nature of Industry` (STRING)
+# - `Total Monthly consumption` (FLOAT64)
+# - `Monthly/ Bi-monthly tariff amount to be paid (in INR)` (INT64)
+# - `Due date for payment of bills` (DATE)
+# - `Date of payment of bill` (DATE)
+
+# Use this tool to:
+# - Retrieve consumer details for the MSME sector.
+# - Analyze electricity consumption and tariff data.
+# - Filter records by district, tariff category, or connection status.
+
+# **Example:** SELECT * FROM `genai-poc-424806.MSME.MSME_2024-25` WHERE District = 'Chennai' AND `Tariff category` = 'HT-I'
+# """)
+# def BigQuery_MSME2(sql: str) -> dict:
+#     try:
+#         rows = run_bq(sql)
+#         return {"table": "MSME_2024-25", "row_count": len(rows), "rows": rows}
+#     except Exception as e:
+#         return {"error": str(e)} 
+    
+# # 21) BigQuery_MSME final (Create/Update Cleaned Data)
+# # -----------------------------------------------------------------------------
+# @mcp.tool(description="""
+# Execute SQL commands to create or replace the main processed MSME data table (`MSME_Cleaned`). 
+# This tool is specifically designed for cleaning, preprocessing, and saving the results of the MSME dataset.
+
+# **Behavior:**
+# - If the user requests preprocessing and updating:
+#   - **Create the table `MSME_Cleaned` if it does not exist.**
+#   - **If it exists, replace all rows with the newly preprocessed data.**
+# - Supports CREATE, INSERT, UPDATE, DELETE operations.
+# - Ensures the `MSME_Cleaned` table always contains the latest cleaned version of the MSME data.
+
+# **Schema of MSME_Cleaned (after preprocessing):**
+# - Consumer_Number (STRING)
+# - Month (INT64)
+# - Year (INT64)
+# - Tariff_Category (STRING)
+# - Connection_Type (STRING)
+# - CT_or_NonCT (STRING)
+# - Connection_status (STRING)
+# - District (STRING)
+# - Town_or_Village (STRING)
+# - Connected_Load (FLOAT64)
+# - Sanctioned_demand (FLOAT64)
+# - Nature_of_Industry (STRING)
+# - Total_Monthly_consumption (FLOAT64)
+# - Monthly_Tariff_Amount (INT64)
+# - Bill_Due_Date (DATE)
+# - Bill_Payment_Date (DATE)
+
+# **Preprocessing applied (Example):**
+# - Remove duplicates.
+# - **Handle NULL values (imputation with 'Unknown' for strings, 0 for numbers, and '1970-01-01' for dates) using COALESCE and SAFE_ functions.**
+# - Standardize column names (e.g., replace spaces, use snake_case).
+# - Standardize date formats to DATE type and ensure proper numeric types.
+# - Filter invalid connected load values.
+
+# **Example (create/replace with cleaned data):**
+# CREATE OR REPLACE TABLE `genai-poc-424806.MSME.MSME_Cleaned` AS
+# SELECT DISTINCT
+#     COALESCE(`Consumer Number`, 'Unknown') AS Consumer_Number,
+#     SAFE_CAST(COALESCE(CAST(Month AS STRING), '0') AS INT64) AS Month,
+#     SAFE_CAST(COALESCE(CAST(Year AS STRING), '0') AS INT64) AS Year,
+#     COALESCE(`Tariff Category`, 'Unknown') AS Tariff_Category,
+#     COALESCE(`Connection Type`, 'Unknown') AS Connection_Type,
+#     COALESCE(`CTorNon-CT`, 'Unknown') AS CT_or_NonCT,
+#     COALESCE(`Connection status`, 'Unknown') AS Connection_status,
+#     COALESCE(District, 'Unknown') AS District,
+#     COALESCE(`Town or Village`, 'Unknown') AS Town_or_Village,
+#     COALESCE(SAFE_CAST(`Connected Load` AS FLOAT64), 0.0) AS Connected_Load,
+#     COALESCE(SAFE_CAST(`Sanctioned demand` AS FLOAT64), 0.0) AS Sanctioned_demand,
+#     COALESCE(`Nature of Industry`, 'Unknown') AS Nature_of_Industry,
+#     COALESCE(SAFE_CAST(`Total Monthly consumption` AS FLOAT64), 0.0) AS Total_Monthly_consumption,
+#     COALESCE(SAFE_CAST(`Monthly or Bi-monthly tarrif Amount to be Paid` AS INT64), 0) AS Monthly_Tariff_Amount,
+#     COALESCE(SAFE.PARSE_DATE('%d-%b-%Y', `Due date for payment of bills`), DATE '1970-01-01') AS Bill_Due_Date,
+#     COALESCE(SAFE.PARSE_DATE('%d-%b-%Y', `Date of payment of bill`), DATE '1970-01-01') AS Bill_Payment_Date
+# FROM `genai-poc-424806.MSME.final_processed`
+# WHERE COALESCE(SAFE_CAST(`Connected Load` AS FLOAT64), 0.0) > 0
+# """)
+# def BigQuery_MSMEfinal(sql: str) -> dict:
+#     try:
+#         rows = run_bq(sql)
+#         # Note: The output table is now named 'MSME_Cleaned' in the description
+#         # but the function itself remains BigQuery_MSMEfinal.
+#         return {"table": "MSME_Cleaned", "row_count": len(rows) if rows else 0, "rows": rows}
+#     except Exception as e:
+#         return {"error": str(e)}
 
 # === Entrypoint ===
 if __name__ == "__main__":

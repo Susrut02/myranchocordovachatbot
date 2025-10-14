@@ -1,0 +1,30 @@
+Prompts to Test:
+Projects:
+
+    List the projects
+    What is the status of the Rhinestone project?  # Queries about status of projects
+    Is there any project that is 100% done?
+    What are the high severity issues in Rhinestone?  # Queries about incidents in projects
+    Are there any pending issues in the "A Triumph Of Softwares" project?
+    How many employees do we have?  # Queries about employees 
+    Tell me more about Skyler Lee?
+
+
+Operations:
+
+    Which LLC has the highest gross income?
+    Which LLC paid the largest fee?
+    Who received the highest refund in Form 540?
+    Compare taxable incomes of Maria Sanchez and John A. Miller.
+
+
+Insights:
+
+    List the Car Data
+    can you visualize the car data with the car models which are most bought?
+    List the active Vendors?
+    can you visualize the vendors who are active?
+    can you visualize the population of Sacremento?
+    Can you list the tickets?
+    List the products?
+    Can you visualize the products by their price?

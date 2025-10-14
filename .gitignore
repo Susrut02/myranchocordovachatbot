@@ -32,8 +32,6 @@ ENV/
 # Environment variables
 .env
 .venv
-credentials.json
-token.json
 service_account.json
 
 

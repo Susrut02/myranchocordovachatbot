@@ -4,16 +4,35 @@ import threading
 import time
 import random
 from dotenv import load_dotenv
-from flask import Flask, render_template, request, redirect, url_for, flash, jsonify
+from flask import (
+    Flask,
+    render_template,
+    request,
+    redirect,
+    url_for,
+    flash,
+    jsonify,
+    make_response,
+)
 from flask_login import LoginManager, UserMixin, login_user, login_required, logout_user
 import requests
 import json
 import anthropic
 from collections import defaultdict
 from typing import List, Dict, Any
-from claude_processor import ClaudeLikeDocumentProcessor
-from visual_analyst import VisualizationAnalyst
-from mcp_logic import generate_table_description,detect_visualization_intent,discover_tools,parse_user_query,call_tool_with_sql,generate_llm_response,generate_visualization,call_mcp_tool
+from document_processors.claude_processor import ClaudeLikeDocumentProcessor
+from document_processors.specific_folder_reader import ProjectDocumentProcessor, OperationsDocumentProcessor
+#from visual_analyst import VisualizationAnalyst
+from mcp_logic import (
+    generate_table_description,
+    detect_visualization_intent,
+    discover_tools,
+    parse_user_query,
+    call_tool_with_sql,
+    generate_llm_response,
+    generate_visualization,
+    call_mcp_tool,
+)
 import openai
 
 load_dotenv()
@@ -21,8 +40,13 @@ load_dotenv()
 
 request_tracker = defaultdict(list)
 request_lock = threading.Lock()
-openai_client = openai.OpenAI(api_key=os.getenv("OPENAI_API_KEY")) if os.getenv("OPENAI_API_KEY") else None
+openai_client = (
+    openai.OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+    if os.getenv("OPENAI_API_KEY")
+    else None
+)
 print("🔑  OpenAI client initialized:", openai_client is not None)
+
 
 def is_rate_limited(user_id="default", max_requests=10, window_minutes=1):
     """Check if user is rate limited"""
@@ -32,8 +56,7 @@ def is_rate_limited(user_id="default", max_requests=10, window_minutes=1):
 
         # Clean old requests
         request_tracker[user_id] = [
-            req_time for req_time in request_tracker[user_id]
-            if req_time > window_start
+            req_time for req_time in request_tracker[user_id] if req_time > window_start
         ]
 
         # Check if over limit
@@ -45,210 +68,6 @@ def is_rate_limited(user_id="default", max_requests=10, window_minutes=1):
         return False
 
 
-
-class ProjectDocumentProcessor(ClaudeLikeDocumentProcessor):
-    def __init__(self, http_server_url, claude_client):
-        super().__init__(http_server_url, claude_client)
-        # You'll need to find your actual project management folder ID from Google Drive
-        self.project_folder_id = "1_RuIezT1KN8miQ_3_167rkCXP9ZoZq35"
-
-    def _search_files(self, args):
-        """Override to search with project-specific terms"""
-        query = args.get("query", "")
-        max_results = args.get("max_results", 20)
-
-        # Try project-specific search terms
-        project_queries = []
-        if query:
-            project_queries = [
-                f"{query} project",
-                f"{query} management",
-                f"project {query}",
-                query  # Original query as fallback
-            ]
-        else:
-            project_queries = ["project", "plan", "milestone", "timeline"]
-
-        all_files = []
-        seen_ids = set()
-
-        for search_query in project_queries:
-            response = requests.post(f"{self.http_server_url}/call_tool", json={
-                "name": "search_gdrive_files",
-                "arguments": {
-                    "query": search_query,
-                    "max_results": max_results
-                }
-            })
-
-            if response.status_code == 200:
-                result = response.json()
-                if result.get("success"):
-                    files_found = result.get("data", [])
-                    # Filter for project-related files and avoid duplicates
-                    for f in files_found:
-                        if f["id"] not in seen_ids:
-                            file_name_lower = f.get('name', '').lower()
-                            # Check if file is project-related
-                            if any(keyword in file_name_lower
-                                 for keyword in ['project', 'plan', 'milestone', 'timeline', 'budget',
-                                               'resource', 'task', 'deliverable', 'roadmap']):
-                                all_files.append(f)
-                                seen_ids.add(f["id"])
-
-            # Stop if we have enough files
-            if len(all_files) >= max_results:
-                break
-
-        return {
-            "success": True,
-            "files": [
-                {
-                    "id": f["id"],
-                    "name": f["name"],
-                    "type": f.get("mimeType", "unknown"),
-                    "size": f.get("size", "unknown"),
-                    "modified": f.get("modifiedTime", "unknown")
-                }
-                for f in all_files[:max_results]
-            ],
-            "total_found": len(all_files),
-            "search_location": "project_management_files"
-        }
-
-
-# Operations-specific document processor class
-class OperationsDocumentProcessor(ClaudeLikeDocumentProcessor):
-    def __init__(self, http_server_url, claude_client):
-        super().__init__(http_server_url, claude_client)
-        self.operations_folder_id = "116wKTVLaOkK6QRyozG6cx9SBloxUWTro"
-
-    def _initialize_document_awareness(self):
-        """Override to use tax-specific document discovery"""
-        print("📁 Initializing tax document discovery...")
-
-        # Use the enhanced discovery terms that include tax forms
-        discovery_terms = {
-            "form_100": ["form 100", "corporate tax", "corporation", "corporate income"],
-            "form_540": ["form 540", "individual tax", "personal income", "refund"],
-            "form_540es": ["form 540es", "estimated tax", "quarterly payment"],
-            "form_568": ["form 568", "llc tax", "limited liability"],
-            "form_3522": ["form 3522", "llc annual", "minimum tax"],
-            "schedule_ca": ["schedule ca", "california agi", "federal agi", "adjustments"],
-            "tax_data": ["tax", "taxpayer", "income", "agi", "refund", "payment"]
-        }
-
-        discovered_files = {}
-        total_files_found = 0
-
-        for category, terms in discovery_terms.items():
-            print(f"📁 Discovering {category} documents...")
-            category_files = self._discover_files_by_category(terms)
-            discovered_files[category] = category_files
-            total_files_found += len(category_files)
-            print(f"   Found {len(category_files)} {category} files")
-
-        # Update session context
-        self.session_context["document_catalog"] = discovered_files
-        self.session_context["total_documents_available"] = total_files_found
-
-        # Use tax-specific summary
-        catalog_summary = self._create_tax_document_summary(discovered_files)
-        self.session_context["session_summary"] = catalog_summary
-
-        print(f"✅ Tax document discovery complete: {total_files_found} total files cataloged")
-        return discovered_files
-
-    def _create_tax_document_summary(self, discovered_files):
-        """Create summary focused on tax forms"""
-        summary_parts = ["📋 TAX FORMS CATALOG:\n"]
-
-        for category, files in discovered_files.items():
-            if files:
-                form_name = {
-                    "form_100": "Form 100 (Corporate Tax)",
-                    "form_540": "Form 540 (Individual Income Tax)", 
-                    "form_540es": "Form 540ES (Estimated Payments)",
-                    "form_568": "Form 568 (LLC Tax)",
-                    "form_3522": "Form 3522 (LLC Annual Tax)",
-                    "schedule_ca": "Schedule CA (AGI Adjustments)",
-                    "tax_data": "General Tax Data"
-                }.get(category, category.upper())
-                
-                summary_parts.append(f"**{form_name}** ({len(files)} files):")
-                
-                top_files = list(files.items())[:3]
-                for file_id, file_info in top_files:
-                    summary_parts.append(f"  • {file_info['name']}")
-                
-                if len(files) > 3:
-                    summary_parts.append(f"  ... and {len(files) - 3} more files")
-                summary_parts.append("")
-
-        return "\n".join(summary_parts)
-    
-    def _search_files(self, args):
-        """Search for tax forms and taxpayer data"""
-        query = args.get("query", "")
-        max_results = args.get("max_results", 20)
-
-        # Tax form specific search terms
-        tax_searches = []
-        if query:
-            tax_searches = [
-                query,
-                f"{query} tax",
-                f"form {query}",
-                f"{query} return"
-            ]
-
-        # Add specific tax form searches
-        tax_searches.extend([
-            "form 100", "form 540", "form 568", "form 3522", "schedule ca",
-            "corporate tax", "individual tax", "llc tax", "refund", "agi"
-        ])
-
-        all_files = []
-        seen_ids = set()
-
-        for search_query in tax_searches:
-            try:
-                response = requests.post(f"{self.http_server_url}/call_tool", json={
-                    "name": "search_gdrive_files",
-                    "arguments": {"query": search_query, "max_results": max_results}
-                })
-
-                if response.status_code == 200:
-                    result = response.json()
-                    if result.get("success"):
-                        files_found = result.get("data", [])
-                        for f in files_found:
-                            if f["id"] not in seen_ids:
-                                file_name_lower = f.get('name', '').lower()
-                                # Look for tax-related files
-                                if any(keyword in file_name_lower for keyword in [
-                                    'form', 'tax', '100', '540', '568', '3522', 'schedule',
-                                    'corporate', 'individual', 'llc', 'refund', 'agi', 'income'
-                                ]):
-                                    all_files.append(f)
-                                    seen_ids.add(f["id"])
-
-                if len(all_files) >= max_results:
-                    break
-
-            except Exception as e:
-                print(f"Tax search error for '{search_query}': {e}")
-                continue
-
-        return {
-            "success": True,
-            "files": [{"id": f["id"], "name": f["name"], "type": f.get("mimeType", "unknown")} for f in all_files],
-            "total_found": len(all_files),
-            "search_location": "tax_forms"
-        }
-
-
-
 def call_claude_with_retry(claude_client, messages, max_retries=3, base_delay=1):
     """Call Claude API with exponential backoff retry logic"""
     for attempt in range(max_retries):
@@ -257,15 +76,15 @@ def call_claude_with_retry(claude_client, messages, max_retries=3, base_delay=1)
                 model="claude-3-5-sonnet-20241022",
                 max_tokens=2000,
                 temperature=0.1,
-                messages=messages
+                messages=messages,
             )
             return response.content[0].text
 
         except Exception as e:
             if "429" in str(e) and attempt < max_retries - 1:
                 # Exponential backoff with jitter
-                delay = base_delay * (2 ** attempt) + random.uniform(0, 1)
-                print(f"Rate limit hit, retrying in {delay:.2f} seconds...")
+                delay = base_delay * (2**attempt) + random.uniform(0, 1)
+                print(f"Rate limit hit,  in {delay:.2f} seconds...")
                 time.sleep(delay)
                 continue
             else:
@@ -276,6 +95,7 @@ def call_claude_with_retry(claude_client, messages, max_retries=3, base_delay=1)
 
 app = Flask(__name__)
 app.secret_key = "supersecretkey"
+app.config["JSON_AS_ASCII"] = False
 
 login_manager = LoginManager()
 login_manager.init_app(app)
@@ -284,9 +104,7 @@ login_manager.login_view = "login"
 
 # Initialize Anthropic client
 try:
-    claude_client = anthropic.Anthropic(
-        api_key=os.getenv("ANTHROPIC_API_KEY")
-    )
+    claude_client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
     print("Claude client initialized successfully")
 except Exception as e:
     print(f"Warning: Claude client not initialized: {e}")
@@ -296,6 +114,7 @@ except Exception as e:
 file_content_cache = {}
 folder_structure_cache = {}
 
+
 # Dummy user model
 class User(UserMixin):
     def __init__(self, id, username, password):
@@ -303,7 +122,9 @@ class User(UserMixin):
         self.username = username
         self.password = password
 
+
 users = {"admin": User(1, "admin", "password123")}
+
 
 @login_manager.user_loader
 def load_user(user_id):
@@ -312,17 +133,21 @@ def load_user(user_id):
             return user
     return None
 
+
 def get_all_files_and_folders(http_server_url, max_files=50):
     """Get all files and explore folder structure"""
     try:
         # First, get all items (files and folders)
-        response = requests.post(f"{http_server_url}/call_tool", json={
-            "name": "search_gdrive_files",
-            "arguments": {
-                "query": "",  # Empty query gets all supported files
-                "max_results": max_files
-            }
-        })
+        response = requests.post(
+            f"{http_server_url}/call_tool",
+            json={
+                "name": "search_gdrive_files",
+                "arguments": {
+                    "query": "",  # Empty query gets all supported files
+                    "max_results": max_files,
+                },
+            },
+        )
 
         if response.status_code == 200:
             result = response.json()
@@ -336,6 +161,7 @@ def get_all_files_and_folders(http_server_url, max_files=50):
 
     return []
 
+
 def get_comprehensive_file_list(http_server_url):
     """Get a comprehensive list of all accessible files"""
     all_files = []
@@ -345,25 +171,25 @@ def get_comprehensive_file_list(http_server_url):
         "",  # All supported files
         "pdf",  # PDFs specifically
         "doc",  # Documents
-        "sheet", # Spreadsheets
+        "sheet",  # Spreadsheets
         "csv",  # CSV files
         "project",  # Project-related files
         "plan",  # Planning documents
         "report",  # Reports
-        "data"   # Data files
+        "data",  # Data files
     ]
 
     seen_file_ids = set()
 
     for query in search_queries:
         try:
-            response = requests.post(f"{http_server_url}/call_tool", json={
-                "name": "search_gdrive_files",
-                "arguments": {
-                    "query": query,
-                    "max_results": 30
-                }
-            })
+            response = requests.post(
+                f"{http_server_url}/call_tool",
+                json={
+                    "name": "search_gdrive_files",
+                    "arguments": {"query": query, "max_results": 30},
+                },
+            )
 
             if response.status_code == 200:
                 result = response.json()
@@ -380,6 +206,7 @@ def get_comprehensive_file_list(http_server_url):
     print(f"Comprehensive search found {len(all_files)} unique files")
     return all_files
 
+
 def read_file_content(http_server_url, file_id, file_name):
     """Read and extract content from a specific file with caching"""
 
@@ -389,10 +216,10 @@ def read_file_content(http_server_url, file_id, file_name):
         return file_content_cache[file_id]
 
     try:
-        response = requests.post(f"{http_server_url}/call_tool", json={
-            "name": "read_gdrive_file",
-            "arguments": {"file_id": file_id}
-        })
+        response = requests.post(
+            f"{http_server_url}/call_tool",
+            json={"name": "read_gdrive_file", "arguments": {"file_id": file_id}},
+        )
 
         if response.status_code == 200:
             result = response.json()
@@ -403,7 +230,9 @@ def read_file_content(http_server_url, file_id, file_name):
                 print(f"Successfully read and cached: {file_name}")
                 return file_data
             else:
-                print(f"Failed to read file {file_name}: {result.get('error', 'Unknown error')}")
+                print(
+                    f"Failed to read file {file_name}: {result.get('error', 'Unknown error')}"
+                )
         else:
             print(f"HTTP error reading file {file_name}: {response.status_code}")
     except Exception as e:
@@ -418,68 +247,72 @@ def extract_viz_data_from_response(response_text, query):
 
     viz_data = {}
 
-    # Extract different types of data based on patterns in your files
+    # Filter out metadata lines FIRST before any pattern matching
+    lines = response_text.split("\n")
+    filtered_lines = []
 
-    # Project budgets/costs (dollar amounts)
-    budget_matches = re.findall(r'budget[:\s]*\$?([\d,]+\.?\d*)', response_text, re.IGNORECASE)
-    cost_matches = re.findall(r'cost[:\s]*\$?([\d,]+\.?\d*)', response_text, re.IGNORECASE)
+    skip_terms = [
+        "iterative",
+        "analysis complete",
+        "files accessed",
+        "session total",
+        "iteration",
+        "successfully processed",
+        "based on analysis",
+    ]
 
-    # Employee efficiency scores (decimals out of 5)
-    efficiency_matches = re.findall(r'efficiency[:\s]*([\d\.]+)', response_text, re.IGNORECASE)
-    score_matches = re.findall(r'score[:\s]*([\d\.]+)', response_text, re.IGNORECASE)
+    for line in lines:
+        if not any(term in line.lower() for term in skip_terms):
+            filtered_lines.append(line)
 
-    # Availability percentages
-    availability_matches = re.findall(r'availability[:\s]*([\d\.]+)%?', response_text, re.IGNORECASE)
-    percent_matches = re.findall(r'([\d\.]+)%', response_text)
+    clean_text = "\n".join(filtered_lines)
 
-    # Project benefits
-    benefit_matches = re.findall(r'benefit[:\s]*\$?([\d,]+\.?\d*)', response_text, re.IGNORECASE)
+    # Now extract from clean text
 
-    # Convert to numbers
-    def clean_numbers(matches):
-        return [float(m.replace(',', '')) for m in matches if m]
+    # Pattern 1: Markdown list with dollar amounts
+    # Matches: - **Project Cost**: $3,648,615
+    list_pattern = (
+        r"[-\*]\s*\*?\*?([A-Za-z][A-Za-z\s]{2,40}?)\*?\*?:\s*\$?([\d,]+(?:\.\d+)?)"
+    )
+    list_matches = re.findall(list_pattern, clean_text)
 
-    budgets = clean_numbers(budget_matches + cost_matches)
-    efficiencies = clean_numbers(efficiency_matches + score_matches)
-    availabilities = clean_numbers(availability_matches)
-    benefits = clean_numbers(benefit_matches)
-    percentages = clean_numbers(percent_matches)
+    if list_matches:
+        print(f"Found {len(list_matches)} list items with values")
+        for name, value_str in list_matches:
+            name = name.strip()
+            # Skip metadata-like names
+            if len(name) > 5 and not any(skip in name.lower() for skip in skip_terms):
+                try:
+                    value = float(value_str.replace(",", ""))
+                    if value > 1000:  # Reasonable threshold for project costs
+                        if "markdown_list_data" not in viz_data:
+                            viz_data["markdown_list_data"] = {}
+                        viz_data["markdown_list_data"][name] = value
+                        print(f"  Extracted: {name} = ${value:,.0f}")
+                except ValueError:
+                    continue
 
-    # Create visualizations based on what data we found
+    # Pattern 2: Table format (if present)
+    table_pattern = (
+        r"\|\s*([A-Za-z][A-Za-z\s\-\.]{3,40}?)\s*\|\s*\$?([\d,]+(?:\.\d+)?)\s*\|"
+    )
+    table_matches = re.findall(table_pattern, clean_text)
 
-    # Budget/Cost visualization
-    if budgets and ('budget' in query.lower() or 'cost' in query.lower()):
-        if len(budgets) >= 2:
-            viz_data['budgetComparison'] = {
-                'Current Budget': budgets[0],
-                'Projected Cost': budgets[1] if len(budgets) > 1 else budgets[0] * 1.1,
-                'Benefits': benefits[0] if benefits else budgets[0] * 0.8
-            }
-
-    # Employee efficiency scores
-    if efficiencies and ('efficiency' in query.lower() or 'score' in query.lower()):
-        viz_data['efficiencyScores'] = {}
-        for i, score in enumerate(efficiencies[:5]):  # Max 5 scores
-            viz_data['efficiencyScores'][f'Employee {i+1}'] = score
-
-    # Availability percentages
-    if availabilities and 'availability' in query.lower():
-        viz_data['availabilityRates'] = {}
-        departments = ['IT', 'Operations', 'Finance', 'HR', 'Marketing']
-        for i, avail in enumerate(availabilities[:5]):
-            dept = departments[i] if i < len(departments) else f'Department {i+1}'
-            viz_data['availabilityRates'][dept] = avail
-
-    # General percentage breakdown
-    if percentages and len(percentages) >= 2:
-        viz_data['percentageBreakdown'] = {}
-        categories = ['Category A', 'Category B', 'Category C', 'Category D']
-        for i, pct in enumerate(percentages[:4]):
-            cat = categories[i] if i < len(categories) else f'Category {i+1}'
-            viz_data['percentageBreakdown'][cat] = pct
+    if table_matches:
+        print(f"Found {len(table_matches)} table rows")
+        for name, value_str in table_matches:
+            name = name.strip()
+            if len(name) > 3 and not any(skip in name.lower() for skip in skip_terms):
+                try:
+                    value = float(value_str.replace(",", ""))
+                    if value > 100:  # Reasonable threshold
+                        if "table_data" not in viz_data:
+                            viz_data["table_data"] = {}
+                        viz_data["table_data"][name] = value
+                except ValueError:
+                    continue
 
     return viz_data if viz_data else None
-
 
 
 def extract_text_content(file_data, max_length=8000):
@@ -501,7 +334,7 @@ def extract_text_content(file_data, max_length=8000):
         shape = content.get("shape", [0, 0])
 
         text += f"Spreadsheet Data ({shape[0]} rows, {shape[1]} columns)\n"
-        text += "="*50 + "\n"
+        text += "=" * 50 + "\n"
 
         if columns:
             text += f"Columns: {', '.join(columns)}\n\n"
@@ -514,7 +347,7 @@ def extract_text_content(file_data, max_length=8000):
                     if v is not None and str(v).strip():
                         row_items.append(f"{k}: {v}")
                 if row_items:
-                    text += f"Row {i+1}: {', '.join(row_items)}\n"
+                    text += f"Row {i + 1}: {', '.join(row_items)}\n"
 
         # Include summary statistics if available
         summary = content.get("summary", {})
@@ -529,7 +362,7 @@ def extract_text_content(file_data, max_length=8000):
     elif file_type == "pptx":
         slides = content.get("slides", [])
         text += f"PowerPoint Presentation ({len(slides)} slides)\n"
-        text += "="*50 + "\n"
+        text += "=" * 50 + "\n"
         for slide in slides:
             text += f"Slide {slide.get('slide', '')}: {slide.get('content', '')}\n\n"
     elif file_type == "json":
@@ -559,7 +392,7 @@ def generate_intelligent_response(user_query, file_contents):
         context += f"DOCUMENT {i}: {file_info['file_name']}\n"
         context += f"Type: {file_info['file_type'].upper()}\n"
         context += f"Content:\n{file_info['content'][:4000]}\n"
-        context += "\n" + "="*60 + "\n\n"
+        context += "\n" + "=" * 60 + "\n\n"
 
     # Use enhanced prompt
     enhanced_prompt = enhance_claude_prompt(user_query, context)
@@ -571,7 +404,6 @@ def generate_intelligent_response(user_query, file_contents):
     except Exception as e:
         print(f"Error calling Claude API: {e}")
         return f"I encountered an error while analyzing the documents: {str(e)}"
-
 
 
 def enhance_claude_prompt(user_query, context):
@@ -602,11 +434,15 @@ Response:"""
 
     return enhanced_prompt
 
+
 @app.route("/", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
         username = request.form["username"]
         password = request.form["password"]
+        if not username or not password:
+            flash("Please provide both username and password", "danger")
+            return render_template("login.html")
 
         user = users.get(username)
         if user and user.password == password:
@@ -636,9 +472,17 @@ def dashboard(category):
             {"name": "Employment Development Dept", "key": "edd", "icon": "edd.jpeg"},
             {"name": "CalPERS", "key": "calpers", "icon": "calpers.jpeg"},
             {"name": "CDFA", "key": "cdfa", "icon": "cdfa.jpeg"},
-            {"name": "Office of Energy Infrastructure", "key": "energy", "icon": "energy.jpeg"},
+            {
+                "name": "Office of Energy Infrastructure",
+                "key": "energy",
+                "icon": "energy.jpeg",
+            },
             {"name": "Fi$cal", "key": "fiscal", "icon": "fiscal.jpeg"},
-            {"name": "Rancho Cordova", "key": "ranchocordova", "icon": "ranchocordova.jpeg"},
+            {
+                "name": "Rancho Cordova",
+                "key": "ranchocordova",
+                "icon": "ranchocordova.jpeg",
+            },
         ],
         "energy": [
             {"name": "FTB", "key": "ftb", "icon": "ftb.jpeg"},
@@ -647,9 +491,17 @@ def dashboard(category):
             {"name": "Employment Development Dept", "key": "edd", "icon": "edd.jpeg"},
             {"name": "CalPERS", "key": "calpers", "icon": "calpers.jpeg"},
             {"name": "CDFA", "key": "cdfa", "icon": "cdfa.jpeg"},
-            {"name": "Office of Energy Infrastructure", "key": "energy", "icon": "energy.jpeg"},
+            {
+                "name": "Office of Energy Infrastructure",
+                "key": "energy",
+                "icon": "energy.jpeg",
+            },
             {"name": "Fi$cal", "key": "fiscal", "icon": "fiscal.jpeg"},
-            {"name": "Rancho Cordova", "key": "ranchocordova", "icon": "ranchocordova.jpeg"},
+            {
+                "name": "Rancho Cordova",
+                "key": "ranchocordova",
+                "icon": "ranchocordova.jpeg",
+            },
         ],
         "health": [
             {"name": "FTB", "key": "ftb", "icon": "ftb.jpeg"},
@@ -658,32 +510,45 @@ def dashboard(category):
             {"name": "Employment Development Dept", "key": "edd", "icon": "edd.jpeg"},
             {"name": "CalPERS", "key": "calpers", "icon": "calpers.jpeg"},
             {"name": "CDFA", "key": "cdfa", "icon": "cdfa.jpeg"},
-            {"name": "Office of Energy Infrastructure", "key": "energy", "icon": "energy.jpeg"},
+            {
+                "name": "Office of Energy Infrastructure",
+                "key": "energy",
+                "icon": "energy.jpeg",
+            },
             {"name": "Fi$cal", "key": "fiscal", "icon": "fiscal.jpeg"},
-            {"name": "Rancho Cordova", "key": "ranchocordova", "icon": "ranchocordova.jpeg"},
-        ]
+            {
+                "name": "Rancho Cordova",
+                "key": "ranchocordova",
+                "icon": "ranchocordova.jpeg",
+            },
+        ],
     }
 
     departments = category_departments.get(category, [])
     category_names = {
         "public_services": "Public Services",
         "energy": "Energy",
-        "health": "Health"
+        "health": "Health",
     }
 
-    return render_template("dashboard.html",
-                         departments=departments,
-                         category_name=category_names.get(category, "Unknown"))
+    return render_template(
+        "dashboard.html",
+        departments=departments,
+        category_name=category_names.get(category, "Unknown"),
+    )
+
 
 @app.route("/ftb")
 @login_required
 def ftb():
     return render_template("ftb.html")
 
+
 @app.route("/oops")
 @login_required
 def oops():
     return render_template("oops.html")
+
 
 @app.route("/logout")
 @login_required
@@ -691,11 +556,15 @@ def logout():
     logout_user()
     return redirect(url_for("login"))
 
+
 import mcp_logic
+
+
 @app.route("/insights")
 @login_required
 def insights():
     return render_template("insights.html")
+
 
 @app.route("/insights_api", methods=["POST"])
 @login_required
@@ -706,7 +575,11 @@ def insights_api():
             return jsonify({"answer": "Please enter a valid query."})
 
         # --- Intercept the meta-query BEFORE calling the LLM ---
-        if "list" in query.lower() and ("tool" in query.lower() or "database" in query.lower() or "source" in query.lower()):
+        if "list" in query.lower() and (
+            "tool" in query.lower()
+            or "database" in query.lower()
+            or "source" in query.lower()
+        ):
             mcp_server_url = os.environ.get("MCP_SERVER_URL", "http://0.0.0.0:8080")
             available_tools = mcp_logic.discover_tools(mcp_server_url)
 
@@ -715,7 +588,7 @@ def insights_api():
 
             return jsonify({"answer": formatted_list})
 
-        mcp_server_url = os.environ.get("MCP_SERVER_URL", "http://localhost:8080")
+        mcp_server_url = os.environ.get("MCP_SERVER_URL", "http://localhost:8000")
         available_tools = mcp_logic.discover_tools(mcp_server_url)
         if not available_tools:
             available_tools = {
@@ -723,7 +596,7 @@ def insights_api():
                 "Cloud_SQL_Product": "Product catalog queries",
                 "SAP_Hana_Sales": "Sales transaction queries",
                 "Oracle_CustomerFeedback": "Customer feedback queries",
-                "amazon_redshift_CustomerCallLog": "Customer service call logs"
+                "amazon_redshift_CustomerCallLog": "Customer service call logs",
             }
 
         parsed = mcp_logic.parse_user_query(query, available_tools)
@@ -734,7 +607,9 @@ def insights_api():
         sql = parsed.get("sql")
 
         if not tool or not sql:
-            return jsonify({"answer": "Could not parse your query. Please try rephrasing."})
+            return jsonify(
+                {"answer": "Could not parse your query. Please try rephrasing."}
+            )
 
         data = mcp_logic.call_tool_with_sql(tool, sql, mcp_server_url)
 
@@ -746,15 +621,20 @@ def insights_api():
         if data.get("rows") and len(data["rows"]) > 0:
             try:
                 import pandas as pd
+
                 df = pd.DataFrame(data["rows"])
-                answer = mcp_logic.generate_table_description(df, data, "read", tool, query)
+                answer = mcp_logic.generate_table_description(
+                    df, data, "read", tool, query
+                )
 
                 # FIX: Remove dual color tone and display all records
-                headers = ''.join([f'<th>{col}</th>' for col in df.columns])
-                rows = ''.join([
-                    f"<tr>{''.join([f'<td>{value}</td>' for value in row])}</tr>"
-                    for row in df.values  # Removed .head(50) to show all records
-                ])
+                headers = "".join([f"<th>{col}</th>" for col in df.columns])
+                rows = "".join(
+                    [
+                        f"<tr>{''.join([f'<td>{value}</td>' for value in row])}</tr>"
+                        for row in df.values  # Removed .head(50) to show all records
+                    ]
+                )
 
                 html_table = f"""
                     <div class="mt-2 table-responsive">
@@ -770,12 +650,16 @@ def insights_api():
                 """
 
                 if mcp_logic.detect_visualization_intent(query) == "Yes":
-                    viz_data = mcp_logic.generate_visualization(data.get('rows'), query, tool)
+                    viz_data = mcp_logic.generate_visualization(
+                        data.get("rows"), query, tool
+                    )
 
                     if viz_data:
                         has_visualization = True
                     else:
-                        print("No visualization data found for this query despite intent.")
+                        print(
+                            "No visualization data found for this query despite intent."
+                        )
                         if answer is None:
                             answer = ""
                         answer += "\n\n⚠️ I was unable to generate a visualization for this request."
@@ -783,23 +667,29 @@ def insights_api():
             except Exception as e:
                 print(f"Error processing DataFrame or visualization: {e}")
                 import traceback
+
                 traceback.print_exc()
                 answer = f"Successfully retrieved {data.get('row_count', 0)} records from the database."
                 html_table = f"<div class='alert alert-info'>Data retrieved successfully. Total records: {data.get('row_count', 0)}</div>"
         else:
             answer = mcp_logic.generate_llm_response(data, "read", tool, query)
-            html_table = "<div class='alert alert-warning'>No data found for your query.</div>"
+            html_table = (
+                "<div class='alert alert-warning'>No data found for your query.</div>"
+            )
 
-        return jsonify({
-            "answer": answer or "Query processed successfully.",
-            "html_table": html_table,
-            "visualization": viz_data,
-            "has_visualization": has_visualization
-        })
+        return jsonify(
+            {
+                "answer": answer or "Query processed successfully.",
+                "html_table": html_table,
+                "visualization": viz_data,
+                "has_visualization": has_visualization,
+            }
+        )
 
     except Exception as e:
         print(f"Error in insights_api: {e}")
         import traceback
+
         traceback.print_exc()
         return jsonify({"answer": f"System error: {str(e)}"})
 
@@ -814,6 +704,7 @@ def qa_projects():
     """Project Management QA Chat"""
     return render_template("qa_chat_projects.html")
 
+
 @app.route("/qa_operations")
 @login_required
 def qa_operations():
@@ -821,79 +712,222 @@ def qa_operations():
     return render_template("qa_chat_operations.html")
 
 
+MCP_GDRIVE_URL = os.getenv("MCP_GDRIVE_URL", "http://127.0.0.1:8000")
+
+
 @app.route("/qa_api", methods=["POST"])
 @login_required
 def qa_api():
     global project_processor
-    
+
     try:
         query = request.json.get("query")
         print(f"📝 Step 1: Received query: '{query}'")
-        
+
+        if query == "__INITIALIZE_DISCOVERY__":
+            print("🔧 Step 2: Initializing new processor for discovery")
+            if project_processor is None:
+                project_processor = ClaudeLikeDocumentProcessor(
+                    MCP_GDRIVE_URL, claude_client
+                )
+
+            # Actually trigger the document discovery
+            print("📁 Forcing document awareness initialization...")
+            if (
+                "document_catalog" not in project_processor.session_context
+                or not project_processor.session_context.get("document_catalog")
+            ):
+                discovered = project_processor._initialize_document_awareness()
+                total_files = project_processor.session_context.get(
+                    "total_documents_available", 0
+                )
+
+                return jsonify(
+                    {
+                        "answer": f"Discovery complete: {total_files} documents cataloged",
+                        "status": "ready",
+                        "files_discovered": total_files,
+                    }
+                )
+            else:
+                total_files = project_processor.session_context.get(
+                    "total_documents_available", 0
+                )
+                return jsonify(
+                    {
+                        "answer": f"Already initialized: {total_files} documents available",
+                        "status": "ready",
+                        "files_discovered": total_files,
+                    }
+                )
+
         if not query or not query.strip():
             return jsonify({"answer": "Please provide a valid question."})
 
         if project_processor is None:
             print("🔧 Step 2: Initializing new processor")
-            project_processor = ClaudeLikeDocumentProcessor("http://13.236.71.93:8000", claude_client)
+            project_processor = ClaudeLikeDocumentProcessor(
+                MCP_GDRIVE_URL, claude_client
+            )
         else:
-            print(f"📄 Step 2: Using existing processor - {len(project_processor.session_context.get('files_mentioned', {}))} files")
+            print(
+                f"📄 Step 2: Using existing processor - {len(project_processor.session_context.get('files_mentioned', {}))} files"
+            )
 
         # Process query
         print("⚡ Step 3: Processing query...")
-        response = project_processor.process_query_iteratively(query)
+        # response = project_processor.process_query_iteratively(query)
+        try:
+            response = project_processor.process_query_iteratively(query)
+            ...
+        except Exception as e:
+            print(f"❌ Error in qa_api: {e}")
+            import traceback
+
+            traceback.print_exc()
+            return jsonify(
+                {
+                    "answer": f"System error: {str(e)}",
+                    "html_visualization": None,
+                    "has_visualization": False,
+                    "source": "error",
+                }
+            ), 500
+
         print(f"📝 Step 4: Response length: {len(response)} chars")
 
         # Check what data is actually being extracted
-        should_visualize = detect_visualization_intent(query) == "Yes" or any(keyword in query.lower() for keyword in ['budget', 'cost', 'project', 'data', 'numbers'])
+        should_visualize = detect_visualization_intent(query) == "Yes" or any(
+            keyword in query.lower()
+            for keyword in ["budget", "cost", "project", "data", "numbers"]
+        )
         print(f"🎯 Step 5: Should visualize: {should_visualize}")
-        
+
         html_visualization = None
-        
+        viz_data = None  # Initialize outside the if block
+
         # USE THE SAME APPROACH AS OPERATIONS
         if should_visualize:
+            # First try the main extraction method
             viz_data = project_processor._extract_numerical_data_from_response(response)
-            
+
+            # If that fails, try the fallback method
+            if not viz_data:
+                viz_data = extract_viz_data_from_response(response, query)
+                print(f"Using fallback extraction method")
+
             if viz_data:
-                print(f"Found project visualization data: {list(viz_data.keys())}")
-                
+                total_items = sum(
+                    len(v) if isinstance(v, dict) else 1 for v in viz_data.values()
+                )
+                print(
+                    f"Visualization extracting {total_items} data points from final response"
+                )
+
                 try:
                     # Convert to MCP format (same as operations)
                     data_rows = []
                     for pattern_name, data_dict in viz_data.items():
                         if isinstance(data_dict, dict):
                             for item_name, value in data_dict.items():
-                                data_rows.append({
-                                    "category": pattern_name.replace('_', ' ').title(),
-                                    "item": item_name,
-                                    "value": value
-                                })
-                    
+                                data_rows.append(
+                                    {
+                                        "category": pattern_name.replace(
+                                            "_", " "
+                                        ).title(),
+                                        "item": item_name,
+                                        "value": value,
+                                    }
+                                )
+
                     if data_rows:
-                        html_visualization = mcp_logic.generate_visualization(
-                            data_rows, query, "Projects_GoogleDrive"
+                        source_label = (
+                            "Projects_GoogleDrive_Fallback"
+                            if not project_processor._extract_numerical_data_from_response(
+                                response
+                            )
+                            else "Projects_GoogleDrive"
                         )
-                        print(f"Generated project visualization: {html_visualization is not None}")
+                        html_visualization = mcp_logic.generate_visualization(
+                            data_rows, query, source_label
+                        )
+                        print(
+                            f"Generated project visualization: {html_visualization is not None}"
+                        )
                     else:
+                        print("No valid data rows created for visualization")
                         html_visualization = None
                 except Exception as viz_error:
                     print(f"Project visualization error: {viz_error}")
                     html_visualization = None
             else:
-                print("No project visualization data found")
+                print("No project visualization data found in response")
+                # Debug: print first 300 chars of response to see what we're working with
+                print(f"Response preview: {response[:300]}")
 
-        return jsonify({
+        print(
+            "DEBUG returning response type:",
+            type(response),
+            "value preview:",
+            str(response)[:200],
+        )
+        print(f"\n=== FINAL RESPONSE DEBUG ===")
+        print(f"Response length: {len(response)}")
+        print(f"Response preview: {response[:500]}")
+        if viz_data:
+            print(f"Viz data keys: {list(viz_data.keys())}")
+            for key, value in viz_data.items():
+                if isinstance(value, dict):
+                    print(
+                        f"  {key}: {len(value)} items - Sample: {list(value.items())[:3]}"
+                    )
+        print(f"=== END DEBUG ===\n")
+
+        if isinstance(response, str):
+            response = response.encode("utf-8", errors="ignore").decode(
+                "utf-8", "ignore"
+            )
+            response = response.replace("\x00", "")
+            response = response.replace("\r\n", "\n").replace("\r", "\n")
+
+        # Use make_response for explicit UTF-8 encoding
+        from flask import make_response
+
+        html_table = None
+        if "table" in response.lower() or "|" in response:
+            html_table = extract_and_format_table(response)
+
+        response_data = {
             "answer": response,
+            "html_table": html_table,
             "html_visualization": html_visualization,
             "has_visualization": html_visualization is not None,
-            "source": "projects_drive_with_mcp_viz"
-        })
-        
+            "source": "projects_drive_with_mcp_viz",
+        }
+
+        resp = make_response(jsonify(response_data))
+        resp.headers["Content-Type"] = "application/json; charset=utf-8"
+        return resp
+
     except Exception as e:
         print(f"❌ Error: {e}")
         import traceback
-        traceback.print_exc()
-        return jsonify({"answer": f"System error: {str(e)}"})
+
+        error_trace = traceback.format_exc()
+        print(f"Stack trace: {error_trace}")
+
+        with open("/tmp/qa_api_errors.log", "a") as f:
+            f.write(f"{time.ctime()} - Error: {e}\n")
+            f.write(f"Traceback: {error_trace}\n\n")
+
+        return jsonify(
+            {
+                "answer": f"System error: {str(e)}",
+                "html_visualization": None,
+                "has_visualization": False,
+                "source": "error",
+            }
+        ), 500  # Include status code for errors
 
 
 @app.route("/qa_operations_api", methods=["POST"])
@@ -901,26 +935,68 @@ def qa_api():
 def qa_operations_endpoint():
     """Operations QA with Google Drive processing + MCP visualizations"""
     global operations_processor
-    
+
     try:
         query = request.json.get("query")
+
+        if query == "__INITIALIZE_DISCOVERY__":
+            print("🔧 Initializing operations discovery...")
+            if operations_processor is None:
+                operations_processor = OperationsDocumentProcessor(
+                    MCP_GDRIVE_URL, claude_client
+                )
+
+            # Trigger document discovery
+            print("📁 Forcing operations document awareness initialization...")
+            if (
+                "document_catalog" not in operations_processor.session_context
+                or not operations_processor.session_context.get("document_catalog")
+            ):
+                discovered = operations_processor._initialize_document_awareness()
+                total_files = operations_processor.session_context.get(
+                    "total_documents_available", 0
+                )
+
+                return jsonify(
+                    {
+                        "answer": f"Discovery complete: {total_files} tax documents cataloged",
+                        "status": "ready",
+                        "files_discovered": total_files,
+                    }
+                )
+            else:
+                total_files = operations_processor.session_context.get(
+                    "total_documents_available", 0
+                )
+                return jsonify(
+                    {
+                        "answer": f"Already initialized: {total_files} documents available",
+                        "status": "ready",
+                        "files_discovered": total_files,
+                    }
+                )
+
         if not query or not query.strip():
             return jsonify({"answer": "Please provide a valid question."})
 
         print(f"\n=== OPERATIONS QA (DRIVE + MCP VIZ) ===")
         print(f"User query: '{query}'")
 
-        http_server_url = "http://13.236.71.93:8000"
+        http_server_url = MCP_GDRIVE_URL
 
         if not claude_client:
             return jsonify({"answer": "Claude API service not available."})
 
         # Initialize operations processor for Google Drive access
         if operations_processor is None:
-            operations_processor = OperationsDocumentProcessor(http_server_url, claude_client)
+            operations_processor = OperationsDocumentProcessor(
+                http_server_url, claude_client
+            )
             print("New operations session started with OperationsDocumentProcessor")
         else:
-            print(f"Continuing operations session - {len(operations_processor.session_context['files_mentioned'])} files in context")
+            print(
+                f"Continuing operations session - {len(operations_processor.session_context['files_mentioned'])} files in context"
+            )
 
         # Process query using Google Drive document processor
         print("Processing operations query with Google Drive access...")
@@ -940,59 +1016,86 @@ def qa_operations_endpoint():
             print(f"Found visualization data: {list(viz_data.keys())}")
 
             html_visualization = mcp_logic.generate_visualization(
-        viz_data, query, "Operations_GoogleDrive")
+                viz_data, query, "Operations_GoogleDrive"
+            )
 
         else:
             print("No operations visualization data found")
 
-        return jsonify({
+        if isinstance(response, str):
+            response = response.encode("utf-8", errors="ignore").decode(
+                "utf-8", "ignore"
+            )
+            response = (
+                response.replace("\x00", "").replace("\r\n", "\n").replace("\r", "\n")
+            )
+
+        # Use make_response for explicit UTF-8 encoding
+        from flask import make_response
+
+        response_data = {
             "answer": response,
             "html_table": html_table,
             "html_visualization": html_visualization,
             "has_visualization": html_visualization is not None,
-            "source": "operations_drive_with_mcp_viz"
-        })
+            "source": "projects_drive_with_mcp_viz",
+        }
+
+        resp = make_response(jsonify(response_data))
+        resp.headers["Content-Type"] = "application/json; charset=utf-8"
+        return resp
 
     except Exception as e:
         print(f"Error in operations processing: {e}")
         import traceback
+
         traceback.print_exc()
-        return jsonify({"answer": f"System error: {str(e)}"})
+        return jsonify(
+            {
+                "answer": f"System error: {str(e)}",
+                "html_table": None,
+                "html_visualization": None,
+                "has_visualization": False,
+                "source": "error",
+            }
+        ), 500
 
 
 def extract_and_format_table(response_text):
     """Extract table data from response text and format as HTML"""
-    lines = response_text.split('\n')
+    lines = response_text.split("\n")
     table_lines = []
-    
+
     # Look for lines that contain table-like data (with | separators)
     for line in lines:
-        if '|' in line and len(line.split('|')) >= 3:
+        if "|" in line and len(line.split("|")) >= 3:
             # Clean up the line
             cleaned_line = line.strip()
-            if cleaned_line and not all(c in '|-= ' for c in cleaned_line):
+            if cleaned_line and not all(c in "|-= " for c in cleaned_line):
                 table_lines.append(cleaned_line)
-    
+
     if len(table_lines) >= 2:  # Need at least header + 1 data row
         try:
             # Process the first line as headers
-            headers = [h.strip() for h in table_lines[0].split('|') if h.strip()]
-            
+            headers = [h.strip() for h in table_lines[0].split("|") if h.strip()]
+
             # Process remaining lines as data
             rows = []
             for line in table_lines[1:]:
-                cells = [c.strip() for c in line.split('|') if c.strip()]
+                cells = [c.strip() for c in line.split("|") if c.strip()]
                 if len(cells) == len(headers):  # Only include properly formatted rows
                     rows.append(cells)
-            
+
             if rows:
                 # Build HTML table
-                headers_html = ''.join([f'<th>{h}</th>' for h in headers])
-                rows_html = ''.join([
-                    f"<tr>{''.join([f'<td>{cell}</td>' for cell in row])}</tr>"
-                    for row in rows
-                ])
-                
+                headers_html = "".join([f"<th>{h}</th>" for h in headers])
+                rows_html = "".join(
+                    [
+                        f"<tr>{''.join([f'<td>{cell}</td>' for cell in row])}</tr>"
+                        for row in rows
+                    ]
+                )
+
                 return f"""
                     <div class="mt-3 table-responsive">
                         <table class="table table-hover table-striped" id="operations-table">
@@ -1005,9 +1108,8 @@ def extract_and_format_table(response_text):
                 """
         except Exception as e:
             print(f"Table extraction error: {e}")
-    
-    return None
 
+    return None
 
 
 def extract_insights_viz_data(data, query, tool):
@@ -1016,76 +1118,93 @@ def extract_insights_viz_data(data, query, tool):
         return None
 
     import pandas as pd
+
     df = pd.DataFrame(data["rows"])
     viz_data = {}
 
     # Car data specific visualizations
-    if 'CarData' in tool and 'Selling_Price' in df.columns:
+    if "CarData" in tool and "Selling_Price" in df.columns:
         # Top 10 cars by price
-        if 'Car_Name' in df.columns:
-            top_cars = df.nlargest(10, 'Selling_Price')
-            viz_data['topCarPrices'] = top_cars.set_index('Car_Name')['Selling_Price'].to_dict()
+        if "Car_Name" in df.columns:
+            top_cars = df.nlargest(10, "Selling_Price")
+            viz_data["topCarPrices"] = top_cars.set_index("Car_Name")[
+                "Selling_Price"
+            ].to_dict()
 
         # Fuel type distribution (if available)
-        if 'Fuel_Type' in df.columns:
-            fuel_counts = df['Fuel_Type'].value_counts().head(5)
-            viz_data['fuelTypeDistribution'] = fuel_counts.to_dict()
+        if "Fuel_Type" in df.columns:
+            fuel_counts = df["Fuel_Type"].value_counts().head(5)
+            viz_data["fuelTypeDistribution"] = fuel_counts.to_dict()
 
         # Year distribution
-        if 'Year' in df.columns:
-            df['Year_Only'] = pd.to_datetime(df['Year']).dt.year
-            year_counts = df['Year_Only'].value_counts().head(8).sort_index()
-            viz_data['yearDistribution'] = year_counts.to_dict()
+        if "Year" in df.columns:
+            df["Year_Only"] = pd.to_datetime(df["Year"]).dt.year
+            year_counts = df["Year_Only"].value_counts().head(8).sort_index()
+            viz_data["yearDistribution"] = year_counts.to_dict()
 
     # Sales data visualizations
-    elif 'Sales' in tool:
-        if 'TotalAmount' in df.columns and 'CustomerID' in df.columns:
-            top_customers = df.groupby('CustomerID')['TotalAmount'].sum().nlargest(10)
-            viz_data['topCustomerSales'] = top_customers.to_dict()
+    elif "Sales" in tool:
+        if "TotalAmount" in df.columns and "CustomerID" in df.columns:
+            top_customers = df.groupby("CustomerID")["TotalAmount"].sum().nlargest(10)
+            viz_data["topCustomerSales"] = top_customers.to_dict()
 
-        if 'SaleDate' in df.columns and 'TotalAmount' in df.columns:
-            df['SaleDate'] = pd.to_datetime(df['SaleDate'])
-            monthly_sales = df.groupby(df['SaleDate'].dt.to_period('M'))['TotalAmount'].sum()
-            viz_data['monthlySales'] = {str(k): v for k, v in monthly_sales.to_dict().items()}
+        if "SaleDate" in df.columns and "TotalAmount" in df.columns:
+            df["SaleDate"] = pd.to_datetime(df["SaleDate"])
+            monthly_sales = df.groupby(df["SaleDate"].dt.to_period("M"))[
+                "TotalAmount"
+            ].sum()
+            viz_data["monthlySales"] = {
+                str(k): v for k, v in monthly_sales.to_dict().items()
+            }
 
     # Customer data visualizations
-    elif 'Customer' in tool:
-        if 'JoinDate' in df.columns:
-            df['JoinDate'] = pd.to_datetime(df['JoinDate'])
-            monthly_joins = df.groupby(df['JoinDate'].dt.to_period('M')).size()
-            viz_data['customerGrowth'] = {str(k): v for k, v in monthly_joins.to_dict().items()}
+    elif "Customer" in tool:
+        if "JoinDate" in df.columns:
+            df["JoinDate"] = pd.to_datetime(df["JoinDate"])
+            monthly_joins = df.groupby(df["JoinDate"].dt.to_period("M")).size()
+            viz_data["customerGrowth"] = {
+                str(k): v for k, v in monthly_joins.to_dict().items()
+            }
 
     # Product data visualizations
-    elif 'Product' in tool:
-        if 'Category' in df.columns:
-            category_counts = df['Category'].value_counts().head(8)
-            viz_data['productCategories'] = category_counts.to_dict()
+    elif "Product" in tool:
+        if "Category" in df.columns:
+            category_counts = df["Category"].value_counts().head(8)
+            viz_data["productCategories"] = category_counts.to_dict()
 
-        if 'Price' in df.columns and 'ProductName' in df.columns:
-            top_priced = df.nlargest(10, 'Price')
-            viz_data['topProductPrices'] = top_priced.set_index('ProductName')['Price'].to_dict()
+        if "Price" in df.columns and "ProductName" in df.columns:
+            top_priced = df.nlargest(10, "Price")
+            viz_data["topProductPrices"] = top_priced.set_index("ProductName")[
+                "Price"
+            ].to_dict()
 
     # Feedback data visualizations
-    elif 'Feedback' in tool:
-        if 'Score' in df.columns:
-            score_dist = df['Score'].value_counts()
-            viz_data['feedbackScores'] = score_dist.to_dict()
+    elif "Feedback" in tool:
+        if "Score" in df.columns:
+            score_dist = df["Score"].value_counts()
+            viz_data["feedbackScores"] = score_dist.to_dict()
 
     # Generic numeric column visualization
     else:
         # Find numeric columns for generic visualization
-        numeric_cols = df.select_dtypes(include=['number']).columns
+        numeric_cols = df.select_dtypes(include=["number"]).columns
         if len(numeric_cols) > 0:
             first_numeric = numeric_cols[0]
             if len(df) <= 20:  # Small dataset
                 if len(df.columns) > 1:
-                    label_col = df.columns[0] if df.columns[0] != first_numeric else df.columns[1]
-                    viz_data['genericData'] = df.head(10).set_index(label_col)[first_numeric].to_dict()
+                    label_col = (
+                        df.columns[0]
+                        if df.columns[0] != first_numeric
+                        else df.columns[1]
+                    )
+                    viz_data["genericData"] = (
+                        df.head(10).set_index(label_col)[first_numeric].to_dict()
+                    )
             else:  # Larger dataset - show aggregation
-                viz_data['dataOverview'] = {
-                    'Total Records': len(df),
-                    'Numeric Columns': len(numeric_cols),
-                    'Text Columns': len(df.columns) - len(numeric_cols)
+                viz_data["dataOverview"] = {
+                    "Total Records": len(df),
+                    "Numeric Columns": len(numeric_cols),
+                    "Text Columns": len(df.columns) - len(numeric_cols),
                 }
 
     return viz_data if viz_data else None
@@ -1101,19 +1220,15 @@ def extract_viz_data_from_response(response_text, query):
     # Extract different types of data based on patterns in your actual files
     patterns = {
         # Project costs with names: "Project Alpha: $150,000"
-        'project_costs': r'(?:project|initiative)\s+([^:\n]+):\s*\$?([\d,]+\.?\d*)',
-
+        "project_costs": r"(?:project|initiative)\s+([^:\n]+):\s*\$?([\d,]+\.?\d*)",
         # Budget categories: "Personnel: $45,000"
-        'budget_items': r'([A-Za-z\s]+(?:budget|cost|expense|personnel|technology|infrastructure|training)?):\s*\$?([\d,]+\.?\d*)',
-
+        "budget_items": r"([A-Za-z\s]+(?:budget|cost|expense|personnel|technology|infrastructure|training)?):\s*\$?([\d,]+\.?\d*)",
         # Efficiency scores: "Team A efficiency: 4.2/5"
-        'efficiency_scores': r'([^:\n]+)\s+(?:efficiency|score|rating|performance):\s*([\d\.]+)(?:/5)?',
-
+        "efficiency_scores": r"([^:\n]+)\s+(?:efficiency|score|rating|performance):\s*([\d\.]+)(?:/5)?",
         # Percentages: "Availability: 95.5%"
-        'percentages': r'([^:\n]+):\s*([\d\.]+)%',
-
+        "percentages": r"([^:\n]+):\s*([\d\.]+)%",
         # Time periods: "Q1 2024: $100,000"
-        'temporal_data': r'(Q[1-4]\s*20\d{2}|20\d{2}[\-\s]Q[1-4]|[A-Z][a-z]+\s*20\d{2}):\s*\$?([\d,]+\.?\d*)',
+        "temporal_data": r"(Q[1-4]\s*20\d{2}|20\d{2}[\-\s]Q[1-4]|[A-Z][a-z]+\s*20\d{2}):\s*\$?([\d,]+\.?\d*)",
     }
 
     for pattern_name, pattern in patterns.items():
@@ -1124,8 +1239,10 @@ def extract_viz_data_from_response(response_text, query):
                 try:
                     if len(match) >= 2:
                         name = match[0].strip()
-                        value_str = match[1].replace(',', '')
-                        if value_str and name and len(name) > 2:  # More strict filtering
+                        value_str = match[1].replace(",", "")
+                        if (
+                            value_str and name and len(name) > 2
+                        ):  # More strict filtering
                             value = float(value_str)
                             if value > 0:
                                 processed_data[name] = value
@@ -1145,12 +1262,12 @@ def _response_contains_numerical_data(response_text):
     import re
 
     patterns = [
-        r'\$[\d,]+',  # Dollar amounts
-        r'\d+%',      # Percentages
-        r'\d+\.\d+',  # Decimal numbers
-        r':\s*\d+',   # Colon followed by numbers
-        r'\d+\s*(hours|days|weeks|months)',  # Time periods
-        r'\d+\s*(employees|projects|incidents)',  # Counts
+        r"\$[\d,]+",  # Dollar amounts
+        r"\d+%",  # Percentages
+        r"\d+\.\d+",  # Decimal numbers
+        r":\s*\d+",  # Colon followed by numbers
+        r"\d+\s*(hours|days|weeks|months)",  # Time periods
+        r"\d+\s*(employees|projects|incidents)",  # Counts
     ]
 
     count = 0
@@ -1170,143 +1287,27 @@ def clean_response_text(text):
     import re
 
     # Remove function definitions
-    text = re.sub(r'function\s+\w+\s*\([^)]*\)\s*\{[\s\S]*?\}', '', text)
+    text = re.sub(r"function\s+\w+\s*\([^)]*\)\s*\{[\s\S]*?\}", "", text)
     # Remove variable assignments with functions
-    text = re.sub(r'(const|let|var)\s+\w+\s*=\s*function[\s\S]*?\};?', '', text)
+    text = re.sub(r"(const|let|var)\s+\w+\s*=\s*function[\s\S]*?\};?", "", text)
     # Remove object method definitions
-    text = re.sub(r'\w+\s*:\s*function\s*\([^)]*\)\s*\{[\s\S]*?\}', '', text)
+    text = re.sub(r"\w+\s*:\s*function\s*\([^)]*\)\s*\{[\s\S]*?\}", "", text)
     # Remove DOM manipulation
-    text = re.sub(r'document\.createElement[\s\S]*?;', '', text)
-    text = re.sub(r'\w+\.innerHTML\s*=[\s\S]*?;', '', text)
-    text = re.sub(r'\w+\.appendChild[\s\S]*?;', '', text)
+    text = re.sub(r"document\.createElement[\s\S]*?;", "", text)
+    text = re.sub(r"\w+\.innerHTML\s*=[\s\S]*?;", "", text)
+    text = re.sub(r"\w+\.appendChild[\s\S]*?;", "", text)
     # Remove chart creation calls
-    text = re.sub(r'createChart\([^)]*\);?', '', text)
+    text = re.sub(r"createChart\([^)]*\);?", "", text)
     # Remove visualization titles that appear as text
-    text = re.sub(r'Budget Analysis|Efficiency Scores|Availability Rates', '', text)
+    text = re.sub(r"Budget Analysis|Efficiency Scores|Availability Rates", "", text)
     # Clean up extra whitespace
-    text = re.sub(r'\s+', ' ', text).strip()
+    text = re.sub(r"\s+", " ", text).strip()
 
     return text
 
-@app.route("/test_gpt_simple", methods=["GET"])
-@login_required
-def test_gpt_simple():
-    """Simple GPT API test"""
-    try:
-        if not openai_client:
-            return jsonify({"status": "failed", "error": "OpenAI client not initialized"})
-        print("🔑  openai_client inside fallback:", openai_client is not None)
-        response = openai_client.chat.completions.create(
-            model="gpt-4",
-            messages=[{"role": "user", "content": "Say 'GPT is working!' and nothing else."}],
-            max_tokens=50
-        )
-
-        return jsonify({
-            "status": "success",
-            "response": response.choices[0].message.content,
-            "model": "gpt-4"
-        })
-
-    except Exception as e:
-        return jsonify({"status": "failed", "error": str(e)})
 
 
-@app.route("/test_gpt_fallback", methods=["POST"])
-@login_required
-def test_gpt_fallback():
-    """Force GPT by disabling Claude temporarily"""
-    try:
-        query = request.json.get("query", "List 3 project management best practices")
 
-        # Temporarily break Claude
-        original_key = os.environ.get("ANTHROPIC_API_KEY")
-        os.environ["ANTHROPIC_API_KEY"] = "invalid_key"
-
-        # Create a temporary processor that will be forced to use GPT
-        from claude_processor import ClaudeLikeDocumentProcessor
-        import anthropic
-
-        # This will fail to initialize properly, forcing GPT fallback
-        broken_claude = anthropic.Anthropic(api_key="invalid_key")
-        test_processor = ClaudeLikeDocumentProcessor("http://13.236.71.93:8000", broken_claude)
-
-        # This should fallback to GPT
-        response = test_processor.api_client.call_with_multi_fallback(
-            model="claude-3-5-sonnet-20241022",  # Will fail, fallback to GPT
-            max_tokens=1000,
-            messages=[{"role": "user", "content": query}]
-        )
-
-        # Restore original key
-        if original_key:
-            os.environ["ANTHROPIC_API_KEY"] = original_key
-
-        # Check response type
-        response_text = ""
-        for content in response.content:
-            if hasattr(content, 'text'):
-                response_text += content.text
-
-        return jsonify({
-            "status": "success",
-            "response": response_text,
-            "fallback_used": True
-        })
-
-    except Exception as e:
-        # Restore key on error
-        if 'original_key' in locals() and original_key:
-            os.environ["ANTHROPIC_API_KEY"] = original_key
-
-        return jsonify({"status": "failed", "error": str(e)})
-
-
-@app.route("/test_gpt_fallback_simple", methods=["GET"])
-@login_required
-def test_gpt_fallback_simple():
-    """Simple GET version for browser testing"""
-    try:
-        # Use a simple test query
-        query = "Say 'GPT fallback test successful' and nothing else."
-
-        # Temporarily break Claude
-        original_key = os.environ.get("ANTHROPIC_API_KEY")
-        os.environ["ANTHROPIC_API_KEY"] = "invalid_key"
-
-        # Create a temporary processor that will be forced to use GPT
-        from claude_processor import ClaudeLikeDocumentProcessor
-        import anthropic
-
-        # This will fail to initialize properly, forcing GPT fallback
-        broken_claude = anthropic.Anthropic(api_key="invalid_key")
-        test_processor = ClaudeLikeDocumentProcessor("http://13.236.71.93:8000", broken_claude)
-
-        # This should fallback to GPT
-        response = test_processor.api_client.call_with_multi_fallback(
-            model="claude-3-5-sonnet-20241022",  # Will fail, fallback to GPT
-            max_tokens=100,
-            messages=[{"role": "user", "content": query}]
-        )
-
-        # Restore original key
-        if original_key:
-            os.environ["ANTHROPIC_API_KEY"] = original_key
-
-        # Check response type
-        response_text = ""
-        for content in response.content:
-            if hasattr(content, 'text'):
-                response_text += content.text
-
-        return f"<h1>GPT Fallback Test</h1><p><strong>Status:</strong> Success</p><p><strong>Response:</strong> {response_text}</p>"
-
-    except Exception as e:
-        # Restore key on error
-        if 'original_key' in locals() and original_key:
-            os.environ["ANTHROPIC_API_KEY"] = original_key
-
-        return f"<h1>GPT Fallback Test</h1><p><strong>Status:</strong> Failed</p><p><strong>Error:</strong> {str(e)}</p>"
 
 # Add endpoint to view session context
 @app.route("/session_context", methods=["GET"])
@@ -1317,14 +1318,17 @@ def view_session_context():
     if document_processor is None:
         return jsonify({"status": "No active session"})
 
-    return jsonify({
-        "session_active": True,
-        "files_mentioned": len(document_processor.session_context["files_mentioned"]),
-        "topics_discussed": document_processor.session_context["topics_discussed"],
-        "session_summary": document_processor.session_context["session_summary"],
-        "conversation_length": len(document_processor.conversation_history)
-    })
-
+    return jsonify(
+        {
+            "session_active": True,
+            "files_mentioned": len(
+                document_processor.session_context["files_mentioned"]
+            ),
+            "topics_discussed": document_processor.session_context["topics_discussed"],
+            "session_summary": document_processor.session_context["session_summary"],
+            "conversation_length": len(document_processor.conversation_history),
+        }
+    )
 
 
 # Add a simple cache inspection endpoint
@@ -1338,38 +1342,6 @@ def inspect_cache():
     return jsonify(cache_info)
 
 
-
-# Add a manual file discovery test endpoint
-@app.route("/test_discovery")
-@login_required
-def test_discovery():
-    http_server_url = "http://0.0.0.0:8000"
-
-    try:
-        response = requests.post(f"{http_server_url}/call_tool", json={
-            "name": "search_gdrive_files",
-            "arguments": {
-                "query": "",
-                "max_results": 50
-            }
-        })
-
-        if response.status_code == 200:
-            result = response.json()
-            if result.get("success"):
-                files = result.get("data", [])
-                return jsonify({
-                    "status": "success",
-                    "total_files_found": len(files),
-                    "sample_files": [f["name"] for f in files[:10]]
-                })
-
-        return jsonify({"status": "error", "message": "Failed to get files"})
-    except Exception as e:
-        return jsonify({"status": "error", "message": str(e)})
-
-
-
 # Enhanced cache clearing and debugging endpoints
 @app.route("/clear_cache", methods=["POST"])
 @login_required
@@ -1379,14 +1351,20 @@ def clear_cache():
     folder_structure_cache = {}
     return jsonify({"status": "All caches cleared"})
 
+
 @app.route("/cache_status")
 @login_required
 def cache_status():
-    return jsonify({
-        "cached_files": len(file_content_cache),
-        "cached_folders": len(folder_structure_cache),
-        "cache_keys": list(file_content_cache.keys())[:10]  # First 10 for debugging
-    })
+    return jsonify(
+        {
+            "cached_files": len(file_content_cache),
+            "cached_folders": len(folder_structure_cache),
+            "cache_keys": list(file_content_cache.keys())[
+                :10
+            ],  # First 10 for debugging
+        }
+    )
+
 
 @app.route("/modules/<dept>")
 @login_required
@@ -1416,19 +1394,23 @@ def modules(dept):
     }
 
     modules_list = [
-        {"name": "Enterprise QA", "icon": "qa.png", "route": "qa_page"},
+        {"name": "Agent Catalog", "icon": "qa.png", "route": "qa_page"},
         {"name": "Workflow", "icon": "workflow.png", "route": "oops"},
         {"name": "Transaction", "icon": "transaction.png", "route": "oops"},
-        {"name": "Insights", "icon": "insights.png", "route": "insights"},
+        {"name": "Insights", "icon": "insights.png", "route": "https://mcp-mainui.streamlit.app/"},
         {"name": "Data Management", "icon": "datamanagement.png", "route": "oops"},
-        {"name": "Voice Agent", "icon": "voiceagent.png", "route": "voice_agent"}
+        {"name": "Voice Agent", "icon": "voiceagent.png", "route": "voice_agent"},
     ]
 
     company_icon = icons.get(dept, "default.jpeg")
     company_name = display_names.get(dept, "Department")
 
-    return render_template("modules.html", company_icon=company_icon,
-                           company_name=company_name,modules=modules_list)
+    return render_template(
+        "modules.html",
+        company_icon=company_icon,
+        company_name=company_name,
+        modules=modules_list,
+    )
 
 
 @app.route("/voice_agent")
@@ -1436,6 +1418,7 @@ def modules(dept):
 def voice_agent():
     """Voice Agent Page"""
     return render_template("voice_agent.html")
+
 
 @app.route("/debug_routes", methods=["GET"])
 def debug_routes():
@@ -1446,103 +1429,5 @@ def debug_routes():
     return "<br>".join(sorted(routes))
 
 
-# Add this test route to your app.py to verify integration:
-
-@app.route("/test_viz", methods=["GET"])
-@login_required
-def test_visualization():
-    """Test visualization generation with mock data"""
-
-    # Test data that should definitely trigger visualization
-    mock_response = """
-    Project Alpha Budget Analysis:
-
-    Project Alpha: $150,000
-    Project Beta: $200,000
-    Project Gamma: $175,000
-
-    Department Efficiency Scores:
-    IT Department: 4.2
-    Finance Team: 3.8
-    Operations: 4.5
-    Marketing: 3.9
-
-    Budget Breakdown:
-    Personnel: $85,000
-    Technology: $45,000
-    Infrastructure: $30,000
-    Training: $15,000
-    """
-
-    test_query = "Show me project costs and efficiency data"
-
-    try:
-        # Test VisualizationAnalyst directly
-        if claude_client:
-            from visual_analyst import VisualizationAnalyst
-            analyst = VisualizationAnalyst(claude_client)
-
-            viz_result = analyst.analyze_and_visualize(
-                response_text=mock_response,
-                user_query=test_query,
-                session_context={}
-            )
-
-            return jsonify({
-                "status": "success",
-                "mock_response_length": len(mock_response),
-                "visualization_generated": viz_result is not None,
-                "visualization_data": viz_result,
-                "charts_count": len(viz_result.get('visualizations', [])) if viz_result else 0,
-                "test_query": test_query
-            })
-        else:
-            return jsonify({
-                "status": "error",
-                "message": "Claude client not available"
-            })
-
-    except Exception as e:
-        import traceback
-        return jsonify({
-            "status": "error",
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        })
-
-# Also add this simple test to ensure your imports work:
-@app.route("/test_imports", methods=["GET"])
-@login_required
-def test_imports():
-    """Test that all required modules can be imported"""
-
-    results = {}
-
-    try:
-        from claude_processor import ClaudeLikeDocumentProcessor
-        results["claude_processor"] = "✓ Imported successfully"
-    except Exception as e:
-        results["claude_processor"] = f"✗ Import failed: {str(e)}"
-
-    try:
-        from visual_analyst import VisualizationAnalyst
-        results["visual_analyst"] = "✓ Imported successfully"
-    except Exception as e:
-        results["visual_analyst"] = f"✗ Import failed: {str(e)}"
-
-    try:
-        import anthropic
-        results["anthropic"] = "✓ Imported successfully"
-        results["claude_client_status"] = "✓ Available" if claude_client else "✗ Not initialized"
-    except Exception as e:
-        results["anthropic"] = f"✗ Import failed: {str(e)}"
-
-    return jsonify({
-        "import_results": results,
-        "claude_api_key_set": bool(os.getenv("ANTHROPIC_API_KEY")),
-        "python_path": sys.path
-    })
-
-
 if __name__ == "__main__":
-    app.run(debug=True,host="0.0.0.0",port=80)
+    app.run(debug=False, host="0.0.0.0", port=5000)

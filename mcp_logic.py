@@ -44,10 +44,10 @@ def detect_visualization_intent(query: str) -> str:
 # ---------- Tool Discovery ----------
 
 
-async def _discover_tools(server_url="http://0.0.0.0:8080") -> dict:
+async def _discover_tools(server_url="http://0.0.0.0:8000") -> dict:
     """Asynchronously discovers available tools from the MCP server."""
     try:
-        transport = StreamableHttpTransport(f"{server_url}/mcp/")
+        transport = StreamableHttpTransport(f"{server_url}/mcp")
         async with Client(transport) as client:
             tools = await client.list_tools()
             return {tool.name: tool.description for tool in tools}
@@ -82,7 +82,7 @@ def _clean_json(raw: str) -> str:
 
 
 # ---------- MCP Tool Call ----------
-def call_mcp_tool(tool_name: str, operation: str, args: dict, server_url="http://0.0.0.0:8080") -> dict:
+def call_mcp_tool(tool_name: str, operation: str, args: dict, server_url="http://0.0.0.0:8000") -> dict:
     url = f"{server_url}/call_tool/tools/{tool_name}/invoke"
     payload = {"tool": tool_name, "operation": operation, "args": args}
     try:
@@ -92,9 +92,9 @@ def call_mcp_tool(tool_name: str, operation: str, args: dict, server_url="http:/
     except Exception as e:
         return {"sql": None, "result": f"❌ error calling MCP tool: {e}"}
 
-async def _invoke_tool(tool: str, sql: str, server_url="http://0.0.0.0:8080") -> any:
+async def _invoke_tool(tool: str, sql: str, server_url="http://0.0.0.0:8000") -> any:
     # Add trailing slash to avoid 307 redirects
-    transport = StreamableHttpTransport(f"{server_url}/mcp/")
+    transport = StreamableHttpTransport(f"{server_url}/mcp")
     async with Client(transport) as client:
         payload = {"sql": sql}
         res_obj = await client.call_tool(tool, payload)

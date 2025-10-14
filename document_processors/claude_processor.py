@@ -1,5 +1,6 @@
 import re
 import json
+import time
 import requests
 from typing import List, Dict, Any
 import anthropic
@@ -212,15 +213,6 @@ class RobustAPIClient:
             print(f"{provider.value} re-enabled")
         threading.Thread(target=reset, daemon=True).start()
 
-
-
-
-# Global cache for Claude responses
-claude_response_cache = {}
-
-# Initialize OpenAI client for fallback
-openai_client = openai.OpenAI(api_key=os.getenv("OPENAI_API_KEY")) if os.getenv("OPENAI_API_KEY") else None
-
 def call_claude_with_retry_and_fallback(claude_client, **kwargs):
     """Call Claude API with retry logic and GPT fallback"""
     max_retries = 3
@@ -333,7 +325,10 @@ class ClaudeLikeDocumentProcessor:
             "extracted_data_by_query": {},  # COLON not equals
             "visualization_ready_data": {},  # COLON not equals, fix spelling
             "conversation_flow": [],        # COLON not equals
-            "last_query_data": None         # COLON not equals
+            "last_query_data": None,         # COLON not equals
+            "cumulative_project_data": [],  # Store all projects found
+            "cumulative_employee_data": [],  # Store all employees found
+            "current_query_type": None  # Track what we're collecting
         }
         self.available_tools = [
             {
@@ -432,67 +427,108 @@ class ClaudeLikeDocumentProcessor:
 
         return topics
 
+
+    # Add this method to ClaudeLikeDocumentProcessor class
+    def _debug_table_structure(self, response_text):
+        """Debug helper to see table structure"""
+        lines = response_text.split('\n')
+        table_lines = [line for line in lines if '|' in line and len(line.split('|')) >= 3]
+        
+        if table_lines:
+            print("\n=== TABLE STRUCTURE DEBUG ===")
+            for i, line in enumerate(table_lines[:5]):  # First 5 rows
+                cells = [cell.strip() for cell in line.split('|')]
+                print(f"Row {i}: {cells}")
+            print("=== END TABLE DEBUG ===\n")
+
+    
     # Add these methods to your ClaudeLikeDocumentProcessor class
     def _extract_numerical_data_from_response(self, response_text):
         """Universal extraction that works with both Claude and GPT formats"""
         import re
+    
+        # Debug table structure
+        #self._debug_table_structure(response_text)
+        table_data = self._extract_table_column_data(response_text, name_column_index=0, value_column_index=7)
+        if table_data:
+            print(f"Extracted {len(table_data)} items via column extraction")
+            return {'table_column_data': table_data}
 
+        # Filter metadata FIRST
+        lines = response_text.split('\n')
+        skip_terms = ['iterative', 'analysis complete', 'files accessed', 'session total', 
+                      'iteration', 'successfully processed', 'based on analysis']
+        filtered_lines = [line for line in lines 
+                         if not any(term in line.lower() for term in skip_terms)]
+        clean_text = '\n'.join(filtered_lines)
+    
         viz_data = {}
-
-        # Enhanced patterns that catch budget formats
+    
         patterns = {
-            # Table format - now handles millions: | Project Alpha | $2.5M |
-            'table_format': r'\|\s*([A-Za-z][A-Za-z\s\-\.\']{2,40}?)\s*\|\s*\$?(\d+(?:\.\d+)?[MK]?|\d+(?:,\d{3})*(?:\.\d+)?)',
+            # Markdown bullet/dash lists: - **Project Cost**: $3,648,615
+            'bullet_list_values': r'[-\*•]\s*\*?\*?([A-Za-z][A-Za-z\s]{3,40}?)\*?\*?:\s*\$?([\d,]+(?:\.\d+)?)',
 
-            # List format with millions: "1. Project Alpha: $2.5M"
-            'numbered_list': r'(?:\d+\.|\•|\-)\s*([A-Za-z][A-Za-z\s\-\.]{2,40}?):\s*\$?(\d+(?:\.\d+)?[MK]?|\d+(?:,\d{3})*(?:\.\d+)?)',
+        
+            # Table with project name and budget: | Rhinestone | $3,648,615 |
+            'project_name_budget': r'\|\s*\*?\*?([A-Za-z][A-Za-z\s\-\.\']{3,40}?)\*?\*?\s*\|(?:[^\|]*\|){6}\s*\$?([\d,]+(?:\.\d+)?)',
 
-            # Simple colon with millions: "Project Alpha: $2.5M"
-            'colon_simple': r'^([A-Za-z][A-Za-z\s\-\.]{2,40}?):\s*\$?(\d+(?:\.\d+)?[MK]?|\d+(?:,\d{3})*(?:\.\d+)?)$',
+        
+            # Numbered lists: 1. Project Alpha: $2,500,000
+             'numbered_list': r'(?:\d+\.)\s*([A-Za-z][A-Za-z\s\-\.]{3,40}?):\s*\$?([\d,]+(?:\.\d+)?)',
 
-            # Budget-specific pattern: "Budget: $2.5 million" or "Budget: $2,500,000"
-            'budget_format': r'([A-Za-z][A-Za-z\s\-\.]{2,40}?)\s+(?:budget|cost):\s*\$?(\d+(?:\.\d+)?)\s*(?:million|M)?',
-
-            # Million format: "Alpha Initiative $2.5M Budget"
-            'million_format': r'([A-Za-z][A-Za-z\s\-\.]{2,40}?)\s+\$?(\d+(?:\.\d+)?)[M]\s*(?:budget|cost)?',
-
-            # Existing patterns...
-            'efficiency_format': r'([A-Za-z][A-Za-z\s\-\.]{2,40}?)\s*\(.*?(\d+(?:\.\d+)?)%.*?\)',
-            'rating_format': r'([A-Za-z][A-Za-z\s\-\.]{2,40}?)\s+(\d+\.\d+)(?:/5)?',
         }
 
         for pattern_name, pattern in patterns.items():
-            matches = re.findall(pattern, response_text, re.MULTILINE | re.IGNORECASE)
-
+            matches = re.findall(pattern, clean_text, re.MULTILINE | re.IGNORECASE)
+        
             if matches:
                 print(f"Pattern '{pattern_name}' found {len(matches)} matches")
                 processed_data = {}
-
+            
                 for match in matches:
                     try:
                         name, value_str = match
                         name = name.strip()
-
-                        # Handle millions and thousands
+                    
+                        # Parse value
                         if value_str.endswith('M'):
                             value = float(value_str[:-1]) * 1000000
                         elif value_str.endswith('K'):
                             value = float(value_str[:-1]) * 1000
                         else:
                             value = float(value_str.replace(',', '').replace('%', '').replace('$', ''))
-
-                        # Skip obvious headers and metadata
-                        if not any(skip in name.lower() for skip in ['name', 'employee', 'total', 'average']):
-                            if len(name) > 2 and value > 0:
-                                processed_data[name] = value
-
-                    except (ValueError, IndexError):
+                    
+                        # VALIDATION FILTERS
+                        # Skip metadata-like names
+                        metadata_terms = ['name', 'employee', 'total', 'average', 'iterative', 
+                                         'files', 'session', 'complete', 'analysis', 'accessed',
+                                         'iterations', 'using', 'successful']
+                        if any(skip in name.lower() for skip in metadata_terms):
+                            print(f"  Skipping metadata: {name}")
+                            continue
+                    
+                        # Name must be reasonable length
+                        if len(name) < 4 or len(name) > 50:
+                            continue
+                        
+                        # For cost/budget queries, require realistic minimums
+                        if 'cost' in response_text.lower() or 'budget' in response_text.lower():
+                            if value < 1000:  # Project costs should be > $1,000
+                                continue
+                    
+                        # Value must be positive
+                        if value > 0:
+                            processed_data[name] = value
+                        
+                    except (ValueError, IndexError) as e:
+                        print(f"  Skipping match due to error: {e}")
                         continue
-
-                if processed_data and len(processed_data) >= 2:
+            
+                # Only store if we have at least 1 valid data point
+                if processed_data and len(processed_data) >= 1:
                     viz_data[pattern_name] = processed_data
-                    print(f"Stored {pattern_name}: {len(processed_data)} items - Sample: {list(processed_data.items())[:2]}")
-
+                    print(f"Stored {pattern_name}: {len(processed_data)} items - Sample: {list(processed_data.items())[:3]}")
+    
         return viz_data if viz_data else None
 
     def _clean_extraction_name(self, name):
@@ -532,6 +568,30 @@ class ClaudeLikeDocumentProcessor:
 
         return value > 0
 
+    def _extract_table_column_data(self, response_text, name_column_index=0, value_column_index=7):
+        """Extract specific columns from markdown tables"""
+        import re
+    
+        lines = response_text.split('\n')
+        data = {}
+    
+        for line in lines:
+            if '|' in line and not all(c in '|-= ' for c in line):
+                cells = [c.strip().strip('*') for c in line.split('|') if c.strip()]
+            
+                # Skip header and separator rows
+                if len(cells) > value_column_index and cells[0] not in ['', 'Project Name', 'Employee Name']:
+                    try:
+                        name = cells[name_column_index]
+                        value_str = cells[value_column_index].replace('$', '').replace(',', '')
+                        value = float(value_str)
+                    
+                        if len(name) > 3 and value > 1000:
+                            data[name] = value
+                    except (ValueError, IndexError):
+                        continue
+        
+        return data
     
     def _clean_name(self, name):
         """Clean up extracted names and separate status information"""
@@ -650,15 +710,13 @@ class ClaudeLikeDocumentProcessor:
         # Default categorization
         else:
             return 'general_data'
-
-
-
-    
+ 
     
     def _extract_and_store_response_data(self, user_query, final_response):
         """Enhanced data storage with proper type separation"""
 
-        print(f"🔍 EXTRACTING DATA from response length: {len(final_response)}")
+        print(f"\n>>> EXTRACTING DATA - Response length: {len(final_response)}")
+        print(f">>> First 300 chars: {final_response[:300]}")
 
         # Determine current data type
         query_lower = user_query.lower()
@@ -688,6 +746,10 @@ class ClaudeLikeDocumentProcessor:
         viz_data = self._extract_numerical_data_from_response(final_response)
 
         if viz_data:
+            print(f">>> EXTRACTED VIZ DATA: {list(viz_data.keys())}")
+            for key, data in viz_data.items():
+                if isinstance(data, dict):
+                    print(f">>>   {key}: {list(data.items())[:3]}")
             # Store with type prefix to avoid conflicts
             typed_key = f"{current_data_type}_{len(self.session_context.get('extracted_data_by_query', {}))}"
             self.session_context["extracted_data_by_query"][typed_key] = viz_data
@@ -718,6 +780,15 @@ class ClaudeLikeDocumentProcessor:
 
         print(f"💾 Total stored queries with data: {len([q for q in self.session_context['extracted_data_by_query'].values() if q])}")
 
+        #if 'list' in user_query.lower() or 'all' in user_query.lower():
+        #    if 'project' in user_query.lower():
+        #        # Extract project names from response
+        #        projects = self._extract_project_list(final_response)
+        #        self.session_context["cumulative_project_data"].extend(projects)
+        #    elif 'employee' in user_query.lower():
+        #        employees = self._extract_employee_list(final_response)
+        #        self.session_context["cumulative_employee_data"].extend(employees)
+
     def _resolve_contextual_references(self, query):
         """Resolve 'them', 'it', 'those' references to previous data"""
 
@@ -741,17 +812,17 @@ class ClaudeLikeDocumentProcessor:
         
     def _initialize_document_awareness(self):
         """Proactively discover and catalog available documents on first session"""
-        print("🔍 Initializing document discovery...")
+        print("📁 Initializing document discovery...")
 
-        # Define broad search terms for different document types
+        # Enhanced discovery terms - more comprehensive but still manageable
         discovery_terms = {
-            "projects": ["project", "initiative", "development"],
-            "incidents": ["incident", "issue", "problem", "bug", "error"],
-            "reports": ["report", "analysis", "summary", "findings"],
-            "plans": ["plan", "strategy", "roadmap", "timeline"],
-            "budgets": ["budget", "cost", "financial", "expense"],
-            "operations": ["operations", "operational", "process"],
-            "data": ["data", "dataset", "metrics", "statistics"]
+            "projects": ["project", "initiative"],
+            "budgets": ["budget", "cost", "financial"],
+            "data": ["data", "csv", "spreadsheet"],
+            "reports": ["report", "analysis"],
+            "plans": ["plan", "roadmap", "timeline"],
+            "incidents": ["incident", "issue", "bug"],
+            "operations": ["operations", "operational"]
         }
 
         discovered_files = {}
@@ -759,21 +830,48 @@ class ClaudeLikeDocumentProcessor:
 
         for category, terms in discovery_terms.items():
             print(f"📁 Discovering {category} documents...")
-            category_files = self._discover_files_by_category(terms)
+
+            # Reduced max_files_per_term to prevent overload
+            category_files = self._discover_files_by_category(terms, max_files_per_term=3)
             discovered_files[category] = category_files
             total_files_found += len(category_files)
+
             print(f"   Found {len(category_files)} {category} files")
 
-        # Update session context with discovered files
+            # Slightly longer delay for stability
+            time.sleep(0.7)
+
+         # Enhanced session context
         self.session_context["document_catalog"] = discovered_files
         self.session_context["total_documents_available"] = total_files_found
+        self.session_context["discovery_timestamp"] = time.time()
 
-        # Create a summary of available documents
+        # Create file type mapping for better query routing
+        self._create_file_type_index(discovered_files)
+
         catalog_summary = self._create_document_catalog_summary(discovered_files)
         self.session_context["session_summary"] = catalog_summary
 
-        print(f"✅ Document discovery complete: {total_files_found} total files cataloged")
+        print(f"✅ Document discovery complete: {total_files_found} total files across {len(discovery_terms)} categories")
         return discovered_files
+
+    def _create_file_type_index(self, discovered_files):
+        """Create an index by file type for faster lookups"""
+        file_type_index = {}
+
+        for category, files in discovered_files.items():
+            for file_id, file_info in files.items():
+                file_type = file_info.get('type', 'unknown')
+                if file_type not in file_type_index:
+                    file_type_index[file_type] = []
+                file_type_index[file_type].append({
+                    'id': file_id,
+                    'name': file_info['name'],
+                    'category': category
+                })
+
+        self.session_context["file_type_index"] = file_type_index
+
 
     def _discover_files_by_category(self, search_terms, max_files_per_term=15):
         """Discover files for a specific category using multiple search terms"""
@@ -916,30 +1014,46 @@ class ClaudeLikeDocumentProcessor:
         return relevant_files[:10]
 
 
-    def execute_tool(self, tool_name: str, arguments: Dict[str, Any], provider_used: str = "claude") -> Dict[str, Any]:
-        """Execute tool with provider awareness"""
+    def execute_tool(self, tool_name: str, arguments: Dict[str, Any], provider_used: str = "claude", tool_use_id: str = None) -> Dict[str, Any]:
+        """Execute tool with provider awareness and append tool_result for Claude"""
 
         print(f"TOOL CALL: {tool_name} via {provider_used} with args: {arguments}")
 
+        #result = {"error": "Tool execution failed"}
+
         try:
             if tool_name == "search_files":
-                return self._search_files(arguments)
+                result = self._search_files(arguments)
             elif tool_name == "read_file":
-                return self._read_file(arguments)
+                result = self._read_file(arguments)
                 if provider_used.startswith("gpt") and result.get("success"):
                     result = self._enhance_with_gpt_analysis(result, arguments)
             elif tool_name == "get_file_metadata":
-                return self._get_file_metadata(arguments)
+                result = self._get_file_metadata(arguments)
             elif tool_name == "recall_session_context":
-                return self._recall_session_context(arguments)
+                result = self._recall_session_context(arguments)
             else:
-                return {"error": f"Unknown tool: {tool_name}"}
+                result = {"error": f"Unknown tool: {tool_name}"}
 
-            result["executed_via"] = provider_used
-            return result
+            # ✅ Attach provider info
+            #result["executed_via"] = provider_used
 
         except Exception as e:
-            return {"error": f"Tool execution failed: {str(e)}"}
+            result = {"error": f"Tool execution failed: {str(e)}"}
+
+        # ✅ Always append Claude-style tool_result message if tool_use_id is provided
+        if tool_use_id:
+            self.conversation_history.append({
+                "role": "assistant",
+                "content": [{
+                    "type": "tool_result",
+                    "tool_use_id": tool_use_id,
+                    "content": json.dumps(result)  # Claude expects stringified content
+                }]
+            })
+
+        return result
+
 
 
     def _enhance_with_gpt_analysis(self, file_result, original_args):
@@ -1403,9 +1517,10 @@ Be thorough, persistent, and extract maximum information. Don't accept "no data 
         system_message = self.build_enhanced_system_message(user_query, context_info, relevant_files)
 
 
-        max_iterations = 10
+        max_iterations = 5 # 10
         iteration = 0
         files_accessed_this_query = []
+        successful_files = 0  # ✅ initialize to avoid UnboundLocalError
 
         while iteration < max_iterations:
             iteration += 1
@@ -1420,7 +1535,7 @@ Be thorough, persistent, and extract maximum information. Don't accept "no data 
                     time.sleep(sleep_time)
 
                 response = self.api_client.call_with_multi_fallback(
-                    model="claude-opus-4-20250514",
+                    model="claude-sonnet-4-20250514",
                     max_tokens=4000,
                     temperature=0.1,
                     system=system_message,
@@ -1462,7 +1577,10 @@ Be thorough, persistent, and extract maximum information. Don't accept "no data 
 
                             # Execute tool with error handling
                             try:
-                                result = self.execute_tool(tool_name, tool_args)
+                                result = self.execute_tool(
+                                    tool_name,
+                                    tool_args,
+                                )
 
                                 # Track files accessed for session context
                                 if tool_name == "read_file" and "file_id" in tool_args:
@@ -1520,40 +1638,53 @@ Be thorough, persistent, and extract maximum information. Don't accept "no data 
                         elif hasattr(content_block, 'text'):  # Fallback for GPT responses
                             final_response += content_block.text
 
-                    if len(final_response.strip()) > 100:
+                    if final_response and final_response.strip():
                         self._partial_response = final_response
 
-                    self._extract_and_store_response_data(user_query, final_response)
+                    if iteration >= max_iterations or len(final_response) > 500:  # Substantial response
+                        self._extract_and_store_response_data(user_query, final_response)
+
 
                     # ADD FOLLOW-UP LOGIC HERE:
-                    # Check if response needs more aggressive follow-up (for first few iterations)
-                    if iteration <= 3 and len(final_response.strip()) < 100:
-                        # Response seems too brief, push for more detail
-                        if successful_files < 3:
-                            follow_up_messages = [
-                                "The previous response was too brief. Please search more files and provide more detailed information.",
-                                "Try different file types (.csv, .xlsx, .pdf) and search terms to find comprehensive data.",
-                                "Don't give up after one file - read at least 2-3 more files to provide complete information."
-                            ]
-
+                    # Detect if this is a list/aggregation query
+                    is_list_query = any(word in user_query.lower() for word in ['list', 'all', 'show me', 'what are', 'how many'])
+                    
+                    # For list queries, be more aggressive about gathering data
+                    if is_list_query and iteration < 8:
+                        successful_files = len([f for f in files_accessed_this_query if f.get('status') == 'success'])
+                        
+                        # Need at least 5-6 files for comprehensive lists
+                        if successful_files < 6:
                             follow_up = {
                                 "role": "user",
-                                "content": follow_up_messages[min(iteration-1, 2)]  # Different message each iteration
+                                "content": f"Continue searching and reading more files. You've accessed {successful_files} files so far - please access at least 6 total to ensure comprehensive coverage. Search with different terms if needed."
+                            }
+                            self.conversation_history.append(follow_up)
+                            print(f"Requesting more file access for list query ({successful_files}/6 files)...")
+                            continue
+                    
+                    # Check if response is too brief (for first few iterations)
+                    if iteration <= 3 and len(final_response.strip()) < 100:
+                        successful_files = len([f for f in files_accessed_this_query if f.get('status') == 'success'])
+                        if successful_files < 3:
+                            follow_up = {
+                                "role": "user",
+                                "content": "The previous response was too brief. Please search more files and provide more detailed information."
                             }
                             self.conversation_history.append(follow_up)
                             print(f"Adding follow-up push for more detailed analysis...")
-                            continue  # Force another iteration
+                            continue
 
                     # Check for "no information found" type responses
                     if any(phrase in final_response.lower() for phrase in ["no information", "no relevant", "no data", "not found"]):
-                        if iteration <= 2 and successful_files < 4:  # Only push back on early iterations
+                        if iteration <= 3:
                             follow_up = {
                                 "role": "user",
                                 "content": "You said no information was found, but please try harder. Search with different terms and read more files. There should be data available in the document catalog."
                             }
                             self.conversation_history.append(follow_up)
                             print(f"Pushing back on 'no information found' response...")
-                            continue  # Force another iteration
+                            continue
 
                     # Original metadata and return code continues here...
                     provider_status = self._get_provider_status() if hasattr(self, 'api_client') else "Standard API"
@@ -1564,7 +1695,10 @@ Be thorough, persistent, and extract maximum information. Don't accept "no data 
                         metadata += f" Files accessed: {successful_files}/{len(files_accessed_this_query)} successful."
                     metadata += f" Session total: {len(self.session_context['files_mentioned'])} files, {len(self.session_context['topics_discussed'])} topics discussed."
 
-                    return final_response + metadata
+                    safe_response = final_response + metadata if 'final_response' in locals() else "No response generated."
+                    if not isinstance(safe_response, str):
+                        safe_response = str(safe_response)
+                    return safe_response
 
 
             except Exception as e:
@@ -1586,11 +1720,38 @@ Be thorough, persistent, and extract maximum information. Don't accept "no data 
 
         # Reached max iterations
         successful_files = len([f for f in files_accessed_this_query if f.get('status') == 'success'])
-        if hasattr(self, '_partial_response') and self._partial_response:
-            return self._partial_response + f"\n\n[Analysis completed after {max_iterations} iterations with {successful_files} files processed]"
+        
+        summary_prompt = {
+                "role": "user",
+                "content": f"You've now processed {successful_files} files across {iteration} iterations. Based on ALL the information gathered in this conversation, provide a complete answer to the original question: '{user_query}'\n\nCreate a comprehensive response with tables, lists, and all relevant data you've found. Do not say you need more files - synthesize what you have."
+            }
+        self.conversation_history.append(summary_prompt)
+        try:
+            final_response = self.api_client.call_with_multi_fallback(
+                model="claude-opus-4-20250514",
+                max_tokens=4000,
+                temperature=0.1,
+                system=system_message,
+                messages=self.conversation_history
+            )
+            
+            final_text = ""
+            for content_block in final_response.content:
+                if hasattr(content_block, 'type') and content_block.type == "text":
+                    final_text += content_block.text
+            
+            if final_text and len(final_text.strip()) > 50:
+                return final_text + f"\n\n[Analysis based on {successful_files} files across {iteration} iterations]"
+        except Exception as e:
+            print(f"Final synthesis call failed: {e}")
+        
+        # Fallback if synthesis fails
+        if hasattr(self, '_partial_response') and self._partial_response and len(self._partial_response.strip()) > 20:
+            return self._partial_response
         else:
-            return f"Analysis completed with maximum iterations reached ({max_iterations}). Successfully processed {successful_files} files. Please try a more specific query or ask about a particular aspect of the data."
+            return f"Analysis completed after {max_iterations} iterations with {successful_files} files processed. Unable to generate final summary."
 
+        
     def _response_needs_tools(self, response):
         """Check if GPT response indicates it needs tools (for GPT fallback compatibility)"""
         if not hasattr(response, 'content'):
