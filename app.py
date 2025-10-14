@@ -17,13 +17,13 @@ from flask import (
 from flask_login import LoginManager, UserMixin, login_user, login_required, logout_user
 import requests
 import json
-import anthropic
+import anthropic, openai
 from collections import defaultdict
 from typing import List, Dict, Any
 from document_processors.claude_processor import ClaudeLikeDocumentProcessor
 from document_processors.specific_folder_reader import ProjectDocumentProcessor, OperationsDocumentProcessor
-#from visual_analyst import VisualizationAnalyst
-from mcp_logic import (
+import document_processors.mcp_logic as mcp_logic
+from document_processors.mcp_logic import (
     generate_table_description,
     detect_visualization_intent,
     discover_tools,
@@ -33,7 +33,6 @@ from mcp_logic import (
     generate_visualization,
     call_mcp_tool,
 )
-import openai
 
 load_dotenv()
 
@@ -46,51 +45,6 @@ openai_client = (
     else None
 )
 print("🔑  OpenAI client initialized:", openai_client is not None)
-
-
-def is_rate_limited(user_id="default", max_requests=10, window_minutes=1):
-    """Check if user is rate limited"""
-    with request_lock:
-        now = time.time()
-        window_start = now - (window_minutes * 60)
-
-        # Clean old requests
-        request_tracker[user_id] = [
-            req_time for req_time in request_tracker[user_id] if req_time > window_start
-        ]
-
-        # Check if over limit
-        if len(request_tracker[user_id]) >= max_requests:
-            return True
-
-        # Add current request
-        request_tracker[user_id].append(now)
-        return False
-
-
-def call_claude_with_retry(claude_client, messages, max_retries=3, base_delay=1):
-    """Call Claude API with exponential backoff retry logic"""
-    for attempt in range(max_retries):
-        try:
-            response = claude_client.messages.create(
-                model="claude-3-5-sonnet-20241022",
-                max_tokens=2000,
-                temperature=0.1,
-                messages=messages,
-            )
-            return response.content[0].text
-
-        except Exception as e:
-            if "429" in str(e) and attempt < max_retries - 1:
-                # Exponential backoff with jitter
-                delay = base_delay * (2**attempt) + random.uniform(0, 1)
-                print(f"Rate limit hit,  in {delay:.2f} seconds...")
-                time.sleep(delay)
-                continue
-            else:
-                raise e
-
-    return "Rate limit exceeded. Please try again in a few minutes."
 
 
 app = Flask(__name__)
@@ -131,113 +85,6 @@ def load_user(user_id):
     for user in users.values():
         if user.id == int(user_id):
             return user
-    return None
-
-
-def get_all_files_and_folders(http_server_url, max_files=50):
-    """Get all files and explore folder structure"""
-    try:
-        # First, get all items (files and folders)
-        response = requests.post(
-            f"{http_server_url}/call_tool",
-            json={
-                "name": "search_gdrive_files",
-                "arguments": {
-                    "query": "",  # Empty query gets all supported files
-                    "max_results": max_files,
-                },
-            },
-        )
-
-        if response.status_code == 200:
-            result = response.json()
-            if result.get("success"):
-                files = result.get("data", [])
-                print(f"Found {len(files)} files in Google Drive")
-                return files
-
-    except Exception as e:
-        print(f"Error getting all files: {e}")
-
-    return []
-
-
-def get_comprehensive_file_list(http_server_url):
-    """Get a comprehensive list of all accessible files"""
-    all_files = []
-
-    # Try different queries to catch more files
-    search_queries = [
-        "",  # All supported files
-        "pdf",  # PDFs specifically
-        "doc",  # Documents
-        "sheet",  # Spreadsheets
-        "csv",  # CSV files
-        "project",  # Project-related files
-        "plan",  # Planning documents
-        "report",  # Reports
-        "data",  # Data files
-    ]
-
-    seen_file_ids = set()
-
-    for query in search_queries:
-        try:
-            response = requests.post(
-                f"{http_server_url}/call_tool",
-                json={
-                    "name": "search_gdrive_files",
-                    "arguments": {"query": query, "max_results": 30},
-                },
-            )
-
-            if response.status_code == 200:
-                result = response.json()
-                if result.get("success"):
-                    files = result.get("data", [])
-                    for file in files:
-                        if file["id"] not in seen_file_ids:
-                            all_files.append(file)
-                            seen_file_ids.add(file["id"])
-        except Exception as e:
-            print(f"Error searching with query '{query}': {e}")
-            continue
-
-    print(f"Comprehensive search found {len(all_files)} unique files")
-    return all_files
-
-
-def read_file_content(http_server_url, file_id, file_name):
-    """Read and extract content from a specific file with caching"""
-
-    # Check cache first
-    if file_id in file_content_cache:
-        print(f"Using cached content for: {file_name}")
-        return file_content_cache[file_id]
-
-    try:
-        response = requests.post(
-            f"{http_server_url}/call_tool",
-            json={"name": "read_gdrive_file", "arguments": {"file_id": file_id}},
-        )
-
-        if response.status_code == 200:
-            result = response.json()
-            if result.get("success"):
-                file_data = result.get("data", {})
-                # Cache the result
-                file_content_cache[file_id] = file_data
-                print(f"Successfully read and cached: {file_name}")
-                return file_data
-            else:
-                print(
-                    f"Failed to read file {file_name}: {result.get('error', 'Unknown error')}"
-                )
-        else:
-            print(f"HTTP error reading file {file_name}: {response.status_code}")
-    except Exception as e:
-        print(f"Error reading file {file_name}: {e}")
-
     return None
 
 
@@ -315,124 +162,6 @@ def extract_viz_data_from_response(response_text, query):
     return viz_data if viz_data else None
 
 
-def extract_text_content(file_data, max_length=8000):
-    """Extract readable text from file data with better formatting"""
-    if not file_data or "content" not in file_data:
-        return ""
-
-    content = file_data["content"]
-    file_type = content.get("type", "unknown")
-
-    text = ""
-
-    if file_type == "pdf":
-        text = content.get("content", "")
-    elif file_type in ["csv", "excel"]:
-        # Better formatting for spreadsheet data
-        data = content.get("data", [])
-        columns = content.get("columns", [])
-        shape = content.get("shape", [0, 0])
-
-        text += f"Spreadsheet Data ({shape[0]} rows, {shape[1]} columns)\n"
-        text += "=" * 50 + "\n"
-
-        if columns:
-            text += f"Columns: {', '.join(columns)}\n\n"
-
-        if data:
-            text += "Data Sample:\n"
-            for i, row in enumerate(data[:15]):  # More rows for better context
-                row_items = []
-                for k, v in row.items():
-                    if v is not None and str(v).strip():
-                        row_items.append(f"{k}: {v}")
-                if row_items:
-                    text += f"Row {i + 1}: {', '.join(row_items)}\n"
-
-        # Include summary statistics if available
-        summary = content.get("summary", {})
-        if summary:
-            text += "\nStatistical Summary:\n"
-            for col, stats in summary.items():
-                if isinstance(stats, dict):
-                    text += f"{col}: mean={stats.get('mean', 'N/A')}, max={stats.get('max', 'N/A')}, min={stats.get('min', 'N/A')}\n"
-
-    elif file_type in ["docx", "txt"]:
-        text = content.get("content", "")
-    elif file_type == "pptx":
-        slides = content.get("slides", [])
-        text += f"PowerPoint Presentation ({len(slides)} slides)\n"
-        text += "=" * 50 + "\n"
-        for slide in slides:
-            text += f"Slide {slide.get('slide', '')}: {slide.get('content', '')}\n\n"
-    elif file_type == "json":
-        text = content.get("content", "")
-    elif file_type == "xml":
-        preview = content.get("preview", [])
-        text = "\n".join(preview)
-
-    # Clean and limit the text
-    text = text.strip()
-    if len(text) > max_length:
-        text = text[:max_length] + "\n\n[Content truncated due to length...]"
-
-    return text
-
-
-def generate_intelligent_response(user_query, file_contents):
-    """Use Claude API to generate intelligent response with better formatting"""
-
-    if not claude_client:
-        return "Claude API service not available. Please check your ANTHROPIC_API_KEY."
-
-    # Prepare context from file contents
-    context = "=== DOCUMENT LIBRARY ===\n\n"
-
-    for i, file_info in enumerate(file_contents[:15], 1):
-        context += f"DOCUMENT {i}: {file_info['file_name']}\n"
-        context += f"Type: {file_info['file_type'].upper()}\n"
-        context += f"Content:\n{file_info['content'][:4000]}\n"
-        context += "\n" + "=" * 60 + "\n\n"
-
-    # Use enhanced prompt
-    enhanced_prompt = enhance_claude_prompt(user_query, context)
-
-    try:
-        messages = [{"role": "user", "content": enhanced_prompt}]
-        return call_claude_with_retry(claude_client, messages)
-
-    except Exception as e:
-        print(f"Error calling Claude API: {e}")
-        return f"I encountered an error while analyzing the documents: {str(e)}"
-
-
-def enhance_claude_prompt(user_query, context):
-    """
-    Enhance the prompt to encourage proper formatting
-    """
-
-    enhanced_prompt = f"""You are a professional document analyst. When presenting information, use proper formatting:
-
-- Use markdown tables for tabular data
-- Use bullet points for lists
-- Use headers (##, ###) for sections
-- Use **bold** for important information
-- Use code blocks for any technical data
-
-USER QUESTION: {user_query}
-
-DOCUMENT CONTEXT:
-{context}
-
-Please provide a well-formatted response that makes good use of tables, headers, and lists where appropriate. If you need to present data in rows and columns, always use markdown table format like:
-
-| Column 1 | Column 2 | Column 3 |
-|----------|----------|----------|
-| Data 1   | Data 2   | Data 3   |
-
-Response:"""
-
-    return enhanced_prompt
 
 
 @app.route("/", methods=["GET", "POST"])
@@ -556,8 +285,6 @@ def logout():
     logout_user()
     return redirect(url_for("login"))
 
-
-import mcp_logic
 
 
 @app.route("/insights")
@@ -1112,104 +839,6 @@ def extract_and_format_table(response_text):
     return None
 
 
-def extract_insights_viz_data(data, query, tool):
-    """Extract visualization data from MCP response data"""
-    if not data.get("rows") or len(data["rows"]) == 0:
-        return None
-
-    import pandas as pd
-
-    df = pd.DataFrame(data["rows"])
-    viz_data = {}
-
-    # Car data specific visualizations
-    if "CarData" in tool and "Selling_Price" in df.columns:
-        # Top 10 cars by price
-        if "Car_Name" in df.columns:
-            top_cars = df.nlargest(10, "Selling_Price")
-            viz_data["topCarPrices"] = top_cars.set_index("Car_Name")[
-                "Selling_Price"
-            ].to_dict()
-
-        # Fuel type distribution (if available)
-        if "Fuel_Type" in df.columns:
-            fuel_counts = df["Fuel_Type"].value_counts().head(5)
-            viz_data["fuelTypeDistribution"] = fuel_counts.to_dict()
-
-        # Year distribution
-        if "Year" in df.columns:
-            df["Year_Only"] = pd.to_datetime(df["Year"]).dt.year
-            year_counts = df["Year_Only"].value_counts().head(8).sort_index()
-            viz_data["yearDistribution"] = year_counts.to_dict()
-
-    # Sales data visualizations
-    elif "Sales" in tool:
-        if "TotalAmount" in df.columns and "CustomerID" in df.columns:
-            top_customers = df.groupby("CustomerID")["TotalAmount"].sum().nlargest(10)
-            viz_data["topCustomerSales"] = top_customers.to_dict()
-
-        if "SaleDate" in df.columns and "TotalAmount" in df.columns:
-            df["SaleDate"] = pd.to_datetime(df["SaleDate"])
-            monthly_sales = df.groupby(df["SaleDate"].dt.to_period("M"))[
-                "TotalAmount"
-            ].sum()
-            viz_data["monthlySales"] = {
-                str(k): v for k, v in monthly_sales.to_dict().items()
-            }
-
-    # Customer data visualizations
-    elif "Customer" in tool:
-        if "JoinDate" in df.columns:
-            df["JoinDate"] = pd.to_datetime(df["JoinDate"])
-            monthly_joins = df.groupby(df["JoinDate"].dt.to_period("M")).size()
-            viz_data["customerGrowth"] = {
-                str(k): v for k, v in monthly_joins.to_dict().items()
-            }
-
-    # Product data visualizations
-    elif "Product" in tool:
-        if "Category" in df.columns:
-            category_counts = df["Category"].value_counts().head(8)
-            viz_data["productCategories"] = category_counts.to_dict()
-
-        if "Price" in df.columns and "ProductName" in df.columns:
-            top_priced = df.nlargest(10, "Price")
-            viz_data["topProductPrices"] = top_priced.set_index("ProductName")[
-                "Price"
-            ].to_dict()
-
-    # Feedback data visualizations
-    elif "Feedback" in tool:
-        if "Score" in df.columns:
-            score_dist = df["Score"].value_counts()
-            viz_data["feedbackScores"] = score_dist.to_dict()
-
-    # Generic numeric column visualization
-    else:
-        # Find numeric columns for generic visualization
-        numeric_cols = df.select_dtypes(include=["number"]).columns
-        if len(numeric_cols) > 0:
-            first_numeric = numeric_cols[0]
-            if len(df) <= 20:  # Small dataset
-                if len(df.columns) > 1:
-                    label_col = (
-                        df.columns[0]
-                        if df.columns[0] != first_numeric
-                        else df.columns[1]
-                    )
-                    viz_data["genericData"] = (
-                        df.head(10).set_index(label_col)[first_numeric].to_dict()
-                    )
-            else:  # Larger dataset - show aggregation
-                viz_data["dataOverview"] = {
-                    "Total Records": len(df),
-                    "Numeric Columns": len(numeric_cols),
-                    "Text Columns": len(df.columns) - len(numeric_cols),
-                }
-
-    return viz_data if viz_data else None
-
-
 # Keep only the real data extraction function - remove the fallback functions
 def extract_viz_data_from_response(response_text, query):
     """Extract ONLY real numerical data from the response - no fallbacks"""
@@ -1255,58 +884,6 @@ def extract_viz_data_from_response(response_text, query):
                 print(f"Found {pattern_name}: {processed_data}")
 
     return viz_data if viz_data else None
-
-
-def _response_contains_numerical_data(response_text):
-    """Check if response contains numerical data worth visualizing"""
-    import re
-
-    patterns = [
-        r"\$[\d,]+",  # Dollar amounts
-        r"\d+%",  # Percentages
-        r"\d+\.\d+",  # Decimal numbers
-        r":\s*\d+",  # Colon followed by numbers
-        r"\d+\s*(hours|days|weeks|months)",  # Time periods
-        r"\d+\s*(employees|projects|incidents)",  # Counts
-    ]
-
-    count = 0
-    for pattern in patterns:
-        matches = re.findall(pattern, response_text)
-        count += len(matches)
-        if count >= 2:
-            print(f"Found numerical data: {matches[:3]}...")
-            return True
-
-    print(f"Found {count} numerical patterns (need 2+)")
-    return False
-
-
-def clean_response_text(text):
-    """Remove JavaScript code and function definitions from response"""
-    import re
-
-    # Remove function definitions
-    text = re.sub(r"function\s+\w+\s*\([^)]*\)\s*\{[\s\S]*?\}", "", text)
-    # Remove variable assignments with functions
-    text = re.sub(r"(const|let|var)\s+\w+\s*=\s*function[\s\S]*?\};?", "", text)
-    # Remove object method definitions
-    text = re.sub(r"\w+\s*:\s*function\s*\([^)]*\)\s*\{[\s\S]*?\}", "", text)
-    # Remove DOM manipulation
-    text = re.sub(r"document\.createElement[\s\S]*?;", "", text)
-    text = re.sub(r"\w+\.innerHTML\s*=[\s\S]*?;", "", text)
-    text = re.sub(r"\w+\.appendChild[\s\S]*?;", "", text)
-    # Remove chart creation calls
-    text = re.sub(r"createChart\([^)]*\);?", "", text)
-    # Remove visualization titles that appear as text
-    text = re.sub(r"Budget Analysis|Efficiency Scores|Availability Rates", "", text)
-    # Clean up extra whitespace
-    text = re.sub(r"\s+", " ", text).strip()
-
-    return text
-
-
-
 
 
 # Add endpoint to view session context
