@@ -33,7 +33,9 @@ ENV/
 .env
 .venv
 service_account.json
-
+credentials.json
+token.json
+vercel.json
 
 # IDE
 .vscode/
