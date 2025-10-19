@@ -3,166 +3,157 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Categories - Enterprise Orchestration Suite</title>
+    <title>Categories – Enterprise Orchestration Suite</title>
+
+    <!-- Bootstrap + Font-Awesome -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
+
+<style>
+/* ---------- navbar user badge ---------- */
+.user-badge{display:inline-flex;align-items:center;gap:.45rem;cursor:pointer;user-select:none;margin-right:30px}
+.user-letter{width:32px;height:32px;background:#e7f5fd;color:#3b6fbb;border-radius:6px;display:grid;place-content:center;font-weight:600;border-color:black;}
+.user-badge i{transition:transform .2s}
+.user-badge.show i{transform:rotate(180deg)}
+
+/* ---------- dropdown ---------- */
+.logout-popover{position:absolute;top:105%;right:0;background:#fff;border:1px solid #dee2e6;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.12);padding:.5rem .8rem;min-width:140px;display:none;z-index:1055}
+.logout-popover a{color:#dc3545;text-decoration:none;display:flex;align-items:center;gap:.5rem}
+
+/* ---------- page title ---------- */
+.page-title{font-size:2.3rem;font-weight:700;letter-spacing:-.5px;margin-bottom:4rem}
+.page-sub{font-size:1.1rem;font-weight:600;color:#6c757d;margin-bottom:3rem}
+
+/* ---------- tiles ---------- */
+.categories-grid{display:flex;flex-wrap:wrap;justify-content:center;gap:1.5rem}
+.cat-tile{background:#fff;border:2px solid #9b9ea4;border-radius:20px;width:248px;height:278px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-decoration:none !important;transition:border .05s,box-shadow .18s}
+.cat-tile:hover{border-color:#17c964;box-shadow:0 0 20px 8px rgba(23,201,100,.55)}
+.cat-icon{max-width:90%;max-height:90%;object-fit:contain;margin-bottom:.6rem}
+.cat-label{font-size:1.25rem;font-weight:600;color:#212529}
+
+/* ---------- decorative triangles (shorter) ---------- */
+.triangle-wrap{
+    position: relative;
+    height: 140px;
+    margin-top: auto;          /* keeps footer at bottom */
+    overflow: hidden;          /* hide outside edges */
+}
+
+.triangle-left,
+.triangle-right{
+    position: absolute;
+    bottom: 0;
+    height: 100%;
+    width: 100%;
+}
+
+/* green – goes LEFT */
+.triangle-left{
+    background: #57b981;
+    z-index: 2;
+    clip-path: polygon(0 40%, 0 100%, 75% 100%);
+}
+
+/* blue – goes RIGHT */
+.triangle-right{
+    background: #3f72bd;
+    z-index: 1;
+    clip-path: polygon(100% 40%, 100% 100%, 0 100%);
+}
+
+/* ---------- plain footer ---------- */
+footer{background:#fff;padding:15px 0;text-align:center}
+footer small{color:#6c757d;letter-spacing:.4px}
+</style>
+
 </head>
-<body class="bg-white">
 
-<!-- Navbar with white background for logo -->
-<nav class="navbar navbar-light bg-white shadow-sm sticky-top" style="height: 85px;">
-    <div class="container-fluid d-flex align-items-center" style="height: 75px;">
+<script>
+  function toggleLogout(){
+    const box=document.getElementById('logoutBox');
+    box.style.display=box.style.display==='block'?'none':'block';
+  }
+  // close if user clicks outside
+  document.addEventListener('click',function(e){
+    const badge=document.querySelector('.user-badge');
+    const box=document.getElementById('logoutBox');
+    if(!badge.contains(e.target)) box.style.display='none';
+  });
+</script>
 
-        <!-- Logo with white background -->
-        <div class="d-flex align-items-center logo-container">
+
+<body class="bg-white d-flex flex-column" style="min-height:100vh">
+
+<!-- ================= NAVBAR ================= -->
+<nav class="navbar navbar-light bg-white shadow-sm sticky-top" style="height:85px">
+    <div class="container-fluid h-100 align-items-center">
+
+        <!-- logo + back -->
+        <div class="d-flex align-items-center">
             <a href="{{ url_for('login') }}">
-                <img src="{{ url_for('static', filename='llm.png') }}" alt="Logo" style="height:55px; width:auto;">
-            </a>
-            <!-- Left Arrow -->
-            <a href="javascript:history.back()" class="back-arrow" title="Back">
-              &laquo;
+                <img src="{{ url_for('static', filename='llm.png') }}" alt="Logo" style="height:55px">
             </a>
         </div>
 
-        <!-- Logout button -->
-        <div class="d-flex">
-            <a href="{{ url_for('logout') }}" class="btn btn-outline-danger btn-sm">Logout</a>
-        </div>
+        <!-- Admin badge + pop-over logout -->
+<!-- Admin badge + dropdown -->
+<div class="position-relative">
+  <div class="user-badge" onclick="toggleLogout()">
+    <div class="user-letter">A</div>
+    <span class="text-dark fw-500">Admin</span>
+    <i class="fa fa-chevron-down small text-muted"></i>
+  </div>
+  <div class="logout-popover" id="logoutBox">
+    <a href="{{ url_for('logout') }}">
+      <i class="fa fa-door-open"></i><span>Logout</span>
+    </a>
+  </div>
+</div>
+
     </div>
 </nav>
 
-<!-- Page Content -->
-<div class="container py-5">
-    <!-- Title with matching styling -->
-    <h2 class="text-center dark-blue-text" style="font-size:2.3rem; font-weight:700; margin-top: 25px; margin-bottom:35px; letter-spacing: -0.5px;">
-        Orchestrate Enterprise Workflows with Spalify's Industrial Agent
-    </h2>
+<!-- ================= PAGE CONTENT ================= -->
+<div class="container py-5 flex-grow-1">
+    <h2 class="page-title text-center">Orchestrate Enterprise Workflows with Spalify's Industrial Agent</h2>
+    <p class="page-sub text-center">Please select the category</p>
 
-    <!-- Lighter horizontal line -->
-    <div class="horizontal-line" style="height: 4px; width: 90vw; background: #f8f8f8; margin: 30px 0 5px 0; position: relative; left: 50%; right: 50%; transform: translateX(-50%); border: none; margin-bottom: 100px"></div> <!-- Increased margin-bottom -->
+    <!-- category tiles (no outer box) -->
+    <div class="categories-grid">
+        <!-- Government -->
+        <a href="{{ url_for('dashboard', category='public_services') }}" class="cat-tile">
+            <img src="{{ url_for('static', filename='icons/government.png') }}" alt="Government" class="cat-icon">
+            <span class="cat-label">Government</span>
+        </a>
 
-    <!-- Outer box with same styling as dashboard -->
-    <div class="light-border categories-container" style="
-        border: 5px solid #ccd0d2;
-        border-radius: 22px;
-        background: #fff;
-        padding: 20px;
-        margin: 0 auto;
-        width: 1000px; <!-- Increased width -->
-        display: block;"
-    >
-        <div class="row row-cols-1 row-cols-md-3 g-0 categories-grid" style="margin:0;">
-            <!-- Public Services -->
-            <div class="col d-flex justify-content-center" style="padding: 10px 4px;">
-                <a href="{{ url_for('dashboard', category='public_services') }}" style="text-decoration:none;">
-                    <div class="card dashboard-tile">
-                        <img src="{{ url_for('static', filename='icons/government.png') }}"
-                             alt="Public Services" class="category-icon" style="padding-bottom:2px;">
-                        <h3><b>Government</b></h3>
-                    </div>
-                </a>
-            </div>
+        <!-- Energy -->
+        <a href="{{ url_for('dashboard', category='energy') }}" class="cat-tile">
+            <img src="{{ url_for('static', filename='icons/energy_page2.png') }}" alt="Energy" class="cat-icon">
+            <span class="cat-label">Energy</span>
+        </a>
 
-            <!-- Energy -->
-            <div class="col d-flex justify-content-center" style="padding: 10px 4px;">
-                <a href="{{ url_for('dashboard', category='energy') }}" style="text-decoration:none;">
-                    <div class="card dashboard-tile">
-                        <img src="{{ url_for('static', filename='icons/energy_page2.png') }}"
-                             alt="Energy" class="category-icon" style="padding-bottom:1px;">
-                        <h3><b>Energy</b></h5>
-                    </div>
-                </a>
-            </div>
-
-            <!-- Health -->
-            <div class="col d-flex justify-content-center" style="padding: 10px 4px;">
-                <a href="{{ url_for('dashboard', category='health') }}" style="text-decoration:none;">
-                    <div class="card dashboard-tile">
-                        <img src="{{ url_for('static', filename='icons/health.png') }}"
-                             alt="Health" class="category-icon" style="padding-bottom:1px;">
-                        <h3><b>Health</b></h5>
-                    </div>
-                </a>
-            </div>
-        </div>
+        <!-- Health -->
+        <a href="{{ url_for('dashboard', category='health') }}" class="cat-tile">
+            <img src="{{ url_for('static', filename='icons/health.png') }}" alt="Health" class="cat-icon">
+            <span class="cat-label">Health</span>
+        </a>
     </div>
 </div>
 
-<style>
-/* Category icon styling to match dashboard icons */
-.category-icon {
-    height: 100%;
-    width: auto;
-    object-fit: contain;
-    max-width: 90%;
-    max-height: 90%;
-}
+<!-- ---------- triangles above plain footer ---------- -->
+<div class="triangle-wrap">
+    <div class="triangle-left"></div>
+    <div class="triangle-right"></div>
+</div>
 
-/* Ensure categories use the same hover effects as dashboard tiles */
-.categories-container .dashboard-tile {
-    background: #fff;
-    border: 2px solid #9B9EA4 !important;
-    border-radius: 20px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    margin: 20px; <!-- Reduced margin -->
-    height: 278px; <!-- Increased height -->
-    width: 248px; <!-- Increased width -->
-    box-shadow: none;
-    transition: border 0.05s, box-shadow 0.18s;
-}
+<!-- ================= PLAIN FOOTER ================= -->
+<footer>
+    <small>&copy; 2025 LLM at Scale.AI. All rights reserved. Multi-Agent Orchestration for the Enterprise</small>
+</footer>
 
-.categories-container .dashboard-tile:hover {
-    border: 2px solid #c0e6d0 !important;
-    box-shadow:
-        0 0 20px 10px rgba(23, 201, 100, 0.8),
-        0 0 30px 15px rgba(23, 201, 100, 0.6),
-        0 4px 12px rgba(0, 0, 0, 0.1);
-    transition: border 0.05s, box-shadow 0.18s;
-}
-
-/* Mobile responsiveness */
-@media (min-width: 768px) {
-    .categories-container {
-        /*width: 95% !important;*/
-        padding: 20px 15px !important;
-    }
-
-    .categories-grid .col {
-        padding: 25px 0 !important;
-    }
-
-    .dashboard-tile {
-        width: 250px !important;
-        height: 300px !important;
-        min-width: 210px !important;
-        max-width: 210px !important;
-    }
-}
-/* logout button – white bg, red border, red icon, no text */
-.logout-btn {
-  width: 32px;               /* perfect circle */
-  height: 32px;
-  padding: 0;
-  border-radius: 50%;
-  background: #fff;
-  border: 1.5px solid #dc3545;   /* Bootstrap “danger” red */
-  color: #dc3545;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: all .15s ease-in-out;
-}
-
-.logout-btn:hover,
-.logout-btn:focus {
-  background: #dc3545;
-  color: #fff;
-}
-</style>
-
+<!-- Bootstrap JS -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>

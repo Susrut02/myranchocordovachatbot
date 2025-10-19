@@ -6,8 +6,9 @@ Projects:
     Is there any project that is 100% done?
     What are the high severity issues in Rhinestone?  # Queries about incidents in projects
     Are there any pending issues in the "A Triumph Of Softwares" project?
-    How many employees do we have?  # Queries about employees 
+    Tell me about the employees  # Queries about employees 
     Tell me more about Skyler Lee?
+    List the employees productivity
 
 
 Operations:

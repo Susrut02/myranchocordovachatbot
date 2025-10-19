@@ -133,12 +133,11 @@ border: 2px solid #c0e6d0 !important; /* Thicker border, same light color */
 
 .module-name {
     font-weight: 600;
-    color: #2504c9 !important; /* Dark blue color */
     /*font-size: 0.9rem;*/
 }
 
 .light-border {
-    border: 1px solid #e2e6ea !important; /* Lighter border color */
+    border: 3px solid #e2e6ea !important; /* Lighter border color */
 }
 
 .light-hr {

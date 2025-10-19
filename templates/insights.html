@@ -43,7 +43,7 @@
         }
 
         .chat-header {
-            background-color: #667eea;
+            background: linear-gradient(90deg, #2563eb 0%, #6d28d9 100%);
             color: white;
             padding: 25px;
             text-align: center;
@@ -175,15 +175,15 @@
             flex-shrink: 0;
         }
 
-        .user-avatar {
-            background-color: #ff9a9e;
-            color: white;
-        }
+    .user-avatar {
+      background-color: #4ab579;
+      color: white;
+    }
 
-        .bot-avatar {
-            background-color: #a8edea;
-            color: #555;
-        }
+    .bot-avatar {
+background-color: #324ebb;
+  color: #fff;
+    }
 
         .message-content {
             max-width: 85%;
@@ -196,9 +196,10 @@
         }
 
         .user-message .message-content {
-            background-color: #667eea;
-            color: white;
-            border-bottom-right-radius: 5px;
+            background-color: #f8f9fa;
+            color: #333;
+            border: 1px solid #e9ecef;
+            border-bottom-left-radius: 5px;
         }
 
         .bot-message .message-content {
@@ -236,7 +237,7 @@
         }
 
         .send-btn {
-            background-color: #667eea;
+            background: linear-gradient(90deg, #2563eb 0%, #6d28d9 100%);
             border: none;
             color: white;
             padding: 12px 20px;
@@ -249,7 +250,7 @@
         }
 
         .welcome-message {
-            background-color: #a8edea;
+            background: #eef0f0;
             padding: 15px;
             border-radius: 15px;
             margin-bottom: 20px;
@@ -382,29 +383,86 @@
         .table-hover > tbody > tr:hover > * {
             background-color: rgba(0, 0, 0, 0.075);
         }
+
+
+/* ---------- navbar user badge ---------- */
+.user-badge{display:inline-flex;align-items:center;gap:.45rem;cursor:pointer;user-select:none;margin-right:30px}
+.user-letter{width:32px;height:32px;background:#e7f5fd;color:#3b6fbb;border-radius:6px;display:grid;place-content:center;font-weight:600;border-color:black;}
+.user-badge i{transition:transform .2s}
+.user-badge.show i{transform:rotate(180deg)}
+
+/* ---------- dropdown ---------- */
+.logout-popover{position:absolute;top:105%;right:0;background:#fff;border:1px solid #dee2e6;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.12);padding:.5rem .8rem;min-width:140px;display:none;z-index:1055}
+.logout-popover a{color:#dc3545;text-decoration:none;display:flex;align-items:center;gap:.5rem}
+
+/* ---------- page title ---------- */
+.page-title{font-size:2.3rem;font-weight:700;letter-spacing:-.5px;margin-bottom:4rem}
+.page-sub{font-size:1.1rem;font-weight:600;color:#6c757d;margin-bottom:3rem}
+
+/* ---------- "< Back" link ---------- */
+.back-link {
+    position: absolute;
+    top: 100%;                   /* sits right under the logo */
+    left: 0;
+    font-size: 0.9rem;
+    color: #000 !important;
+    text-decoration: none;
+    margin-top: 4px;
+    margin-left: 25px;
+}
+.back-link:hover { color: #3b6fbb !important; }
+
     </style>
 </head>
 <body>
 
-<nav class="navbar navbar-light bg-white shadow-sm sticky-top" style="height: 85px;">
-    <div class="container-fluid d-flex align-items-center" style="height: 75px;">
-        <div class="d-flex align-items-center logo-container">
+<!-- Navbar with white background for logo -->
+<nav class="navbar navbar-light bg-white shadow-sm sticky-top" style="height:85px">
+    <div class="container-fluid h-100 align-items-center">
+
+        <!-- logo only -->
+        <div class="d-flex align-items-center">
             <a href="{{ url_for('login') }}">
-                <img src="{{ url_for('static', filename='llm.png') }}" alt="Logo" style="height:55px; width:auto;">
+                <img src="{{ url_for('static', filename='llm.png') }}" alt="Logo" style="height:55px">
             </a>
-            <a href="javascript:history.back()" class="back-arrow" title="Back">&laquo;</a>
         </div>
-        <div class="d-flex">
-            <a href="{{ url_for('logout') }}" class="btn btn-outline-danger btn-sm">Logout</a>
+
+        <!-- Admin badge + dropdown -->
+        <div class="position-relative">
+          <div class="user-badge" onclick="toggleLogout()">
+            <div class="user-letter">A</div>
+            <span class="text-dark fw-500">Admin</span>
+            <i class="fa fa-chevron-down small text-muted"></i>
+          </div>
+          <div class="logout-popover" id="logoutBox">
+            <a href="{{ url_for('logout') }}">
+              <i class="fa fa-door-open"></i><span>Logout</span>
+            </a>
+          </div>
         </div>
+
     </div>
 </nav>
 
+<!-- Breadcrumb below navbar -->
+<div class="container-fluid" style="background-color: #f8f9fa; padding: 12px 0;">
+    <div style="margin-left: 25px;">
+        <a href="{{ url_for('dashboard', category=category) }}" style="color: #000; text-decoration: none; font-weight: 400;">Dashboard</a>
+        {% if dept %}
+        <span style="color: #6c757d;"> | </span>
+        <a href="{{ url_for('modules', dept=dept, cat=category) }}" style="color: #000; text-decoration: none; font-weight: 400;">{{ dept_display }}</a>
+        {% endif %}
+        <span style="color: #6c757d;"> | </span>
+        <span style="font-weight: 600;">Insights</span>
+    </div>
+</div>
+
+
+
 <div class="main-container">
-    <h2 class="text-center dark-blue-text" style="font-size:2.3rem; font-weight:700; margin-top: 25px; margin-bottom:20px; letter-spacing: -0.5px;">
+    <h2 class="text-center" style="font-size:2.3rem; font-weight:700; margin-top: 25px; margin-bottom:20px; letter-spacing: -0.5px;">
         MCP-Driven Data Management With Natural Language Agentic Approach  
     </h2>
-    <hr style="border: none; border-top: 2px solid #667eea; margin: 20px 0;">
 
     <div class="chat-container">
         <div class="chat-header">
@@ -414,8 +472,7 @@
         <div class="chat-body">
             <div class="chat-section">
                 <div class="chat-window" id="chat-window">
-                    <div class="welcome-message">
-                        <div class="message-avatar bot-avatar"><i class="fas fa-robot"></i></div>
+                    <div class="welcome-message align-items-center">
                         Welcome! I'm your Multimodal Conversational Platform agent, here to help you manage and analyze data using natural language
                     </div>
 
@@ -428,10 +485,6 @@
                 </div>
 
                 <div class="chat-input">
-                    <div class="mb-2">
-                        <label for="prompt" class="form-label text-muted">Prompt:</label>
-                    </div>
-
                     <div class="input-loading" id="input-loading">
                         <div class="loading-text"><b>Generating response from server...</b></div>
                     </div>
@@ -441,7 +494,6 @@
                             <input type="text" id="prompt" placeholder="How can I help you?">
                             <button type="submit" class="send-btn">
                                 <i class="fas fa-paper-plane"></i>
-                                Ask the Agent
                             </button>
                         </div>
                     </form>
@@ -708,7 +760,22 @@
             chatWindow.scrollTop = chatWindow.scrollHeight; 
         });
     }
+
+function toggleLogout() {
+  const box = document.getElementById('logoutBox');
+  box.style.display = box.style.display === 'block' ? 'none' : 'block';
+}
+
+// optional: close the pop-over when clicking outside
+document.addEventListener('click', function (e) {
+  const badge = document.querySelector('.user-badge');
+  const box   = document.getElementById('logoutBox');
+  if (!badge.contains(e.target) && !box.contains(e.target)) {
+    box.style.display = 'none';
+  }
+});
 </script>
+
 
 </body>
 </html>

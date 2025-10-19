@@ -7,122 +7,10 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=1">
     <link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}?v=1">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
 </head>
-<body class="bg-white">
-
-<!-- Navbar -->
-<nav class="navbar navbar-light bg-white shadow-sm sticky-top" style="height: 85px;">
-    <div class="container-fluid d-flex align-items-center" style="height: 75px;">
-        <div class="d-flex align-items-center logo-container">
-            <a href="{{ url_for('login') }}">
-                <img src="{{ url_for('static', filename='llm.png') }}" alt="Logo" style="height:55px; width:auto;">
-            </a>
-            <a href="javascript:history.back()" class="back-arrow" title="Back">&laquo;</a>
-        </div>
-        <div class="d-flex">
-            <a href="{{ url_for('logout') }}" class="btn btn-outline-danger btn-sm">Logout</a>
-        </div>
-    </div>
-</nav>
-
-<!-- Page Content -->
-<div class="container py-5">
-    <div class="text-center">
-        <img src="{{ url_for('static', filename='icons/' + company_icon) }}" alt="Company Logo" class="company-logo" style="width:15%;height:15%;">
-    </div>
-
-    <h2 class="text-center dark-blue-text modules-title" style="font-size:2.3rem; font-weight:700; margin-top: 25px; margin-bottom:35px; letter-spacing: -0.5px;">
-        Enterprise Orchestration Suite
-    </h2>
-
-    <div class="horizontal-line" style="height: 4px; width: 90vw; background: #f8f8f8; margin: 30px 0 5px 0; position: relative; left: 50%; right: 50%; transform: translateX(-50%); border: none; margin-bottom: 40px"></div>
-
-    <!-- Main container with popup support -->
-    <div class="light-border modules-container" style="
-        border: 2px solid #e1e5e9;
-        border-radius: 22px;
-        background: #fff;
-        padding: 30px 40px;
-        margin: 0 auto;
-        width: 920px;
-        display: block;
-        position: relative;"
-    >
-        <!-- Module Grid -->
-        <div class="modules-grid">
-            <!-- Enterprise QA with special handling -->
-            <div class="module-item dashboard-tile" id="qa-module">
-                <div class="text-decoration-none" onclick="toggleQAPopup()" style="cursor: pointer;">
-                    <div class="card module-card text-center">
-                        <div class="card-body d-flex flex-column align-items-center justify-content-center">
-                            <img src="{{ url_for('static', filename='icons/qa.png') }}"
-                                 alt="Enterprise QA" class="module-icon">
-                            <h5 class="module-name">Agent Catalog</h5>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Other modules -->
-            {% set other_modules = [
-                {"name": "Workflow", "icon": "workflow.png", "route": "oops"},
-                {"name": "Transaction", "icon": "transaction.png", "route": "oops"},
-                {"name": "Insights", "icon": "insights.png", "route": "insights"},
-                {"name": "Data Management", "icon": "datamanagement.png", "route": "oops"},
-                {"name": "Voice Agent", "icon": "voiceagent.png", "route": "voice_agent"}
-            ] %}
-
-{% for module in other_modules %}
-<div class="module-item dashboard-tile">
-    {% if module.route.startswith('http') %}
-                <a href="{{ module.route }}" target="_blank" class="text-decoration-none">
-    {% else %}
-        <a href="{{ url_for(module.route) }}" class="text-decoration-none">
-    {% endif %}
-        <div class="card module-card text-center">
-            <div class="card-body d-flex flex-column align-items-center justify-content-center">
-                <img src="{{ url_for('static', filename='icons/' + module.icon) }}"
-                     alt="{{ module.name }}" class="module-icon">
-                <h5 class="module-name">{{ module.name }}</h5>
-            </div>
-        </div>
-    </a>
-</div>
-{% endfor %}
-
-        <!-- QA Selection Popup -->
-        <div id="qa-popup" class="qa-selection-popup" style="display: none;">
-            <div class="popup-content">
-                <div class="popup-header">
-                    <h5>Choose Q&A Type</h5>
-                    <button class="close-popup" onclick="closeQAPopup()">&times;</button>
-                </div>
-                <div class="popup-body">
-                    <div class="qa-option" onclick="window.location.href='{{ url_for('qa_projects') }}'">
-                        <div class="qa-option-icon">
-                            <i class="fas fa-project-diagram"></i>
-                        </div>
-                        <div class="qa-option-text">
-                            <h6>Project Management Q&A</h6>
-                            <small>Query project data, budgets, timelines</small>
-                        </div>
-                    </div>
-                    <div class="qa-option" onclick="window.location.href='{{ url_for('qa_operations') }}'">
-                        <div class="qa-option-icon">
-                            <i class="fas fa-cogs"></i>
-                        </div>
-                        <div class="qa-option-text">
-                            <h6>Operational Q&A</h6>
-                            <small>Access operational documents</small>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
 <style>
+
 .qa-selection-popup {
     position: absolute;
     top: 50%;
@@ -279,7 +167,233 @@
 .popup-overlay.show {
     display: block;
 }
+
+
+/* ---------- navbar user badge ---------- */
+.user-badge{display:inline-flex;align-items:center;gap:.45rem;cursor:pointer;user-select:none;margin-right:30px}
+.user-letter{width:32px;height:32px;background:#e7f5fd;color:#3b6fbb;border-radius:6px;display:grid;place-content:center;font-weight:600;border-color:black;}
+.user-badge i{transition:transform .2s}
+.user-badge.show i{transform:rotate(180deg)}
+
+/* ---------- dropdown ---------- */
+.logout-popover{position:absolute;top:105%;right:0;background:#fff;border:1px solid #dee2e6;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.12);padding:.5rem .8rem;min-width:140px;display:none;z-index:1055}
+.logout-popover a{color:#dc3545;text-decoration:none;display:flex;align-items:center;gap:.5rem}
+
+/* ---------- page title ---------- */
+.page-title{font-size:2.3rem;font-weight:700;letter-spacing:-.5px;margin-bottom:4rem}
+.page-sub{font-size:1.1rem;font-weight:600;color:#6c757d;margin-bottom:3rem}
+
+/* ---------- tiles ---------- */
+.categories-grid{display:flex;flex-wrap:wrap;justify-content:center;gap:1.5rem}
+.cat-tile{background:#fff;border:2px solid #9b9ea4;border-radius:20px;width:248px;height:278px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-decoration:none !important;transition:border .05s,box-shadow .18s}
+.cat-tile:hover{border-color:#17c964;box-shadow:0 0 20px 8px rgba(23,201,100,.55)}
+.cat-icon{max-width:90%;max-height:90%;object-fit:contain;margin-bottom:.6rem}
+.cat-label{font-size:1.25rem;font-weight:600;color:#212529}
+
+/* ---------- decorative triangles (shorter) ---------- */
+.triangle-wrap{
+    position: relative;
+    height: 140px;
+    margin-top: auto;          /* keeps footer at bottom */
+    overflow: hidden;          /* hide outside edges */
+}
+
+.triangle-left,
+.triangle-right{
+    position: absolute;
+    bottom: 0;
+    height: 100%;
+    width: 100%;
+}
+
+/* green – goes LEFT */
+.triangle-left{
+    background: #57b981;
+    z-index: 2;
+    clip-path: polygon(0 40%, 0 100%, 75% 100%);
+}
+
+/* blue – goes RIGHT */
+.triangle-right{
+    background: #3f72bd;
+    z-index: 1;
+    clip-path: polygon(100% 40%, 100% 100%, 0 100%);
+}
+
+/* ---------- pull box downward so it OVERLAPS triangles ---------- */
+.dashboard-container {
+    position: relative;          /* raise it above triangles */
+    z-index: 10;                 /* higher than triangles (z-index 2 / 1) */
+    margin-bottom: -70px;        /* <<<  same height as .triangle-wrap  */
+}
+/* ---- kill bottom padding of THIS page’s container ---- */
+body.dashboard-page .container { padding-bottom: 0 !important; }
+/* ---------- "< Back" link ---------- */
+.back-link {
+    position: absolute;
+    top: 100%;                   /* sits right under the logo */
+    left: 0;
+    font-size: 0.9rem;
+    color: #000 !important;
+    text-decoration: none;
+    margin-top: 4px;
+    margin-left: 25px;
+}
+.back-link:hover { color: #3b6fbb !important; }
+
+/* ---------- plain footer ---------- */
+footer{background:#fff;padding:15px 0;text-align:center}
+footer small{color:#6c757d;letter-spacing:.4px}
 </style>
+
+</head>
+
+<script>
+  function toggleLogout(){
+    const box=document.getElementById('logoutBox');
+    box.style.display=box.style.display==='block'?'none':'block';
+  }
+  // close if user clicks outside
+  document.addEventListener('click',function(e){
+    const badge=document.querySelector('.user-badge');
+    const box=document.getElementById('logoutBox');
+    if(!badge.contains(e.target)) box.style.display='none';
+  });
+</script>
+
+
+<body class="bg-white">
+
+<!-- Navbar with white background for logo -->
+<nav class="navbar navbar-light bg-white shadow-sm sticky-top" style="height:85px">
+    <div class="container-fluid h-100 align-items-center">
+
+        <!-- logo + back -->
+        <div class="d-flex align-items-center">
+            <a href="{{ url_for('login') }}">
+                <img src="{{ url_for('static', filename='llm.png') }}" alt="Logo" style="height:55px">
+            </a>
+        </div>
+            <a href="{{ url_for('dashboard', category=category) }}" class="back-link">
+                <b>Dashboard | {{ dept_display }}</b>
+            </a>
+
+<!-- Admin badge + dropdown -->
+<div class="position-relative">
+  <div class="user-badge" onclick="toggleLogout()">
+    <div class="user-letter">A</div>
+    <span class="text-dark fw-500">Admin</span>
+    <i class="fa fa-chevron-down small text-muted"></i>
+  </div>
+  <div class="logout-popover" id="logoutBox">
+    <a href="{{ url_for('logout') }}">
+      <i class="fa fa-door-open"></i><span>Logout</span>
+    </a>
+  </div>
+</div>
+
+    </div>
+</nav>
+
+
+<!-- Page Content -->
+<div class="container py-5">
+    <div class="text-center">
+        <img src="{{ url_for('static', filename='icons/' + company_icon) }}" alt="Company Logo" class="company-logo" style="width:15%;height:15%;">
+    </div>
+
+    <h2 class="text-center modules-title" style="font-size:2.3rem; font-weight:700; margin-top: 25px; margin-bottom:35px; letter-spacing: -0.5px;">
+        Enterprise Orchestration Suite
+    </h2>
+
+    <!-- Main container with popup support -->
+    <div class="light-border dashboard-container" style="
+    border: 5px solid #ccd0d2;
+        border-radius: 10px;
+        background: #f2f2f2bd;
+        padding: 25px 50px;
+        margin: 0 auto;
+        width: 920px;
+        display: block;"
+    >
+        <!-- Module Grid -->
+        <div class="modules-grid">
+            <!-- Enterprise QA with special handling -->
+            <div class="module-item dashboard-tile" id="qa-module">
+                <div class="text-decoration-none" onclick="toggleQAPopup()" style="cursor: pointer;">
+                    <div class="card module-card text-center">
+                        <div class="card-body d-flex flex-column align-items-center justify-content-center">
+                            <img src="{{ url_for('static', filename='icons/qa.png') }}"
+                                 alt="Enterprise QA" class="module-icon">
+                            <h5 class="module-name">Agent Catalog</h5>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Other modules -->
+            {% set other_modules = [
+                {"name": "Workflow", "icon": "workflow.png", "route": "oops"},
+                {"name": "Transaction", "icon": "transaction.png", "route": "oops"},
+                {"name": "Insights", "icon": "insights.png", "route": "insights"},
+                {"name": "Data Management", "icon": "datamanagement.png", "route": "oops"},
+                {"name": "Voice Agent", "icon": "voiceagent.png", "route": "voice_agent"}
+            ] %}
+
+{% for module in other_modules %}
+<div class="module-item dashboard-tile">
+    {% if module.route.startswith('http') %}
+        <a href="{{ module.route }}" target="_blank" class="text-decoration-none">
+    {% elif module.route == 'insights' %}
+        <a href="{{ url_for(module.route, cat=category, dept=dept, dept_display=dept_display) }}" class="text-decoration-none">
+    {% elif module.route == 'voice_agent' %}
+        <a href="{{ url_for('voice_agent', cat=category, dept=dept, dept_display=dept_display) }}" class="text-decoration-none">
+    {% else %}
+        <a href="{{ url_for(module.route) }}" class="text-decoration-none">
+    {% endif %}
+        <div class="card module-card text-center">
+            <div class="card-body d-flex flex-column align-items-center justify-content-center">
+                <img src="{{ url_for('static', filename='icons/' + module.icon) }}"
+                     alt="{{ module.name }}" class="module-icon">
+                <h5 class="module-name">{{ module.name }}</h5>
+            </div>
+        </div>
+    </a>
+</div>
+{% endfor %}
+
+        <!-- QA Selection Popup -->
+        <div id="qa-popup" class="qa-selection-popup" style="display: none;">
+            <div class="popup-content">
+                <div class="popup-header">
+                    <h5>Choose Q&A Type</h5>
+                    <button class="close-popup" onclick="closeQAPopup()">&times;</button>
+                </div>
+                <div class="popup-body">
+                    <div class="qa-option" onclick="window.location.href='{{ url_for('qa_projects', cat=category, dept=dept, dept_display=dept_display) }}'">
+                        <div class="qa-option-icon">
+                            <i class="fas fa-project-diagram"></i>
+                        </div>
+                        <div class="qa-option-text">
+                            <h6>Project Management Q&A</h6>
+                            <small>Query project data, budgets, timelines</small>
+                        </div>
+                    </div>
+                    <div class="qa-option" onclick="window.location.href='{{ url_for('qa_operations', cat=category, dept=dept, dept_display=dept_display) }}'">
+                        <div class="qa-option-icon">
+                            <i class="fas fa-cogs"></i>
+                        </div>
+                        <div class="qa-option-text">
+                            <h6>Operational Q&A</h6>
+                            <small>Access operational documents</small>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 
 <script>
 function toggleQAPopup() {
@@ -327,6 +441,22 @@ document.addEventListener('click', function(e) {
     }
 });
 </script>
+
+
+<!-- ---------- triangles above plain footer ---------- -->
+<div class="triangle-wrap">
+    <div class="triangle-left"></div>
+    <div class="triangle-right"></div>
+</div>
+
+<!-- ================= PLAIN FOOTER ================= -->
+<footer>
+    <small>&copy; 2025 LLM at Scale.AI. All rights reserved. Multi-Agent Orchestration for the Enterprise</small>
+</footer>
+
+<!-- Bootstrap JS -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
 
 </body>
 </html>

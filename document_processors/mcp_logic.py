@@ -26,6 +26,7 @@ ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY")
 anthropic_client = Anthropic(api_key=ANTHROPIC_API_KEY) if ANTHROPIC_API_KEY else None
 
 
+_viz_cache={}
 # ========== CORE FUNCTIONS ==========
 
 def detect_visualization_intent(query: str) -> str:

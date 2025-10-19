@@ -21,7 +21,10 @@ import anthropic, openai
 from collections import defaultdict
 from typing import List, Dict, Any
 from document_processors.claude_processor import ClaudeLikeDocumentProcessor
-from document_processors.specific_folder_reader import ProjectDocumentProcessor, OperationsDocumentProcessor
+from document_processors.specific_folder_reader import (
+    ProjectDocumentProcessor,
+    OperationsDocumentProcessor,
+)
 import document_processors.mcp_logic as mcp_logic
 from document_processors.mcp_logic import (
     generate_table_description,
@@ -162,6 +165,63 @@ def extract_viz_data_from_response(response_text, query):
     return viz_data if viz_data else None
 
 
+def clean_and_format_response(response_text):
+    """Clean up response and ensure proper markdown formatting"""
+    import re
+
+    # Remove metadata lines
+    metadata_patterns = [
+        r"---[\s\S]*?---",
+        r"Iterative Analysis Complete.*?\.",
+        r"Session total:.*?\.",
+        r"Files accessed:.*?\.",
+        r"Analysis based on.*?\.",
+        r"\d+ iterations using.*?\.",
+    ]
+
+    for pattern in metadata_patterns:
+        response_text = re.sub(pattern, "", response_text, flags=re.IGNORECASE)
+
+    # Remove ASCII box-drawing characters
+    ascii_chars = ["│", "├", "┤", "┼", "─", "┬", "┴", "╋", "║", "═", "╔", "╗", "╚", "╝"]
+    for char in ascii_chars:
+        response_text = response_text.replace(char, "")
+
+    # Fix malformed tables (pipes without proper spacing)
+    # Convert: | Project | Cost to proper markdown table
+    lines = response_text.split("\n")
+    fixed_lines = []
+    in_table = False
+
+    for i, line in enumerate(lines):
+        # Detect table lines (contains | but not formatted properly)
+        if "|" in line and line.count("|") >= 2:
+            cells = [cell.strip() for cell in line.split("|") if cell.strip()]
+
+            if not in_table:
+                # First row - add header
+                fixed_lines.append("| " + " | ".join(cells) + " |")
+                # Add separator
+                fixed_lines.append("|" + "|".join(["---" for _ in cells]) + "|")
+                in_table = True
+            else:
+                # Data rows
+                fixed_lines.append("| " + " | ".join(cells) + " |")
+        else:
+            if in_table and line.strip() == "":
+                in_table = False
+            fixed_lines.append(line)
+
+    response_text = "\n".join(fixed_lines)
+
+    # Remove excessive blank lines
+    response_text = re.sub(r"\n{3,}", "\n\n", response_text)
+
+    # Ensure proper spacing around headers
+    response_text = re.sub(r"\n(#{1,3}\s)", r"\n\n\1", response_text)
+    response_text = re.sub(r"(#{1,3}\s[^\n]+)\n([^\n#])", r"\1\n\n\2", response_text)
+
+    return response_text.strip()
 
 
 @app.route("/", methods=["GET", "POST"])
@@ -286,11 +346,17 @@ def logout():
     return redirect(url_for("login"))
 
 
-
 @app.route("/insights")
 @login_required
 def insights():
-    return render_template("insights.html")
+    # Get breadcrumb parameters
+    category = request.args.get("cat", "public_services")
+    dept = request.args.get("dept", "")
+    dept_display = request.args.get("dept_display", "")
+
+    return render_template(
+        "insights.html", category=category, dept=dept, dept_display=dept_display
+    )
 
 
 @app.route("/insights_api", methods=["POST"])
@@ -429,14 +495,29 @@ operations_processor = None
 @login_required
 def qa_projects():
     """Project Management QA Chat"""
-    return render_template("qa_chat_projects.html")
+    category = request.args.get("cat", "public_services")
+    dept = request.args.get("dept", "")
+    dept_display = request.args.get("dept_display", "")
+
+    return render_template(
+        "qa_chat_projects.html", category=category, dept=dept, dept_display=dept_display
+    )
 
 
 @app.route("/qa_operations")
 @login_required
 def qa_operations():
     """Operations QA Chat"""
-    return render_template("qa_chat_operations.html")
+    category = request.args.get("cat", "public_services")
+    dept = request.args.get("dept", "")
+    dept_display = request.args.get("dept_display", "")
+
+    return render_template(
+        "qa_chat_operations.html",
+        category=category,
+        dept=dept,
+        dept_display=dept_display,
+    )
 
 
 MCP_GDRIVE_URL = os.getenv("MCP_GDRIVE_URL", "http://127.0.0.1:8000")
@@ -503,23 +584,10 @@ def qa_api():
 
         # Process query
         print("⚡ Step 3: Processing query...")
-        # response = project_processor.process_query_iteratively(query)
-        try:
-            response = project_processor.process_query_iteratively(query)
-            ...
-        except Exception as e:
-            print(f"❌ Error in qa_api: {e}")
-            import traceback
+        response = project_processor.process_query_iteratively(query)
 
-            traceback.print_exc()
-            return jsonify(
-                {
-                    "answer": f"System error: {str(e)}",
-                    "html_visualization": None,
-                    "has_visualization": False,
-                    "source": "error",
-                }
-            ), 500
+        # ✅ CLEAN AND FORMAT THE RESPONSE
+        response = clean_and_format_response(response)
 
         print(f"📝 Step 4: Response length: {len(response)} chars")
 
@@ -959,34 +1027,38 @@ def modules(dept):
     }
 
     display_names = {
-        "ftb": "Franchise Tax Board (FTB)",
-        "dmv": "Dept of Motor Vehicles",
-        "sanjose": "City of San Jose",
-        "edd": "Employment Development Dept",
+        "ftb": "FTB",
+        "dmv": "DMV",
+        "sanjose": "San Jose",
+        "edd": "EDD",
         "fiscal": "Fi$cal",
         "ranchocordova": "Rancho Cordova",
         "calpers": "CalPERS",
         "cdfa": "CDFA",
-        "energy": "Office of Energy Infrastructure",
+        "energy": "Energy",
     }
 
     modules_list = [
         {"name": "Agent Catalog", "icon": "qa.png", "route": "qa_page"},
         {"name": "Workflow", "icon": "workflow.png", "route": "oops"},
         {"name": "Transaction", "icon": "transaction.png", "route": "oops"},
-        {"name": "Insights", "icon": "insights.png", "route": "https://mcp-mainui.streamlit.app/"},
+        {"name": "Insights", "icon": "insights.png", "route": "insights"},
         {"name": "Data Management", "icon": "datamanagement.png", "route": "oops"},
         {"name": "Voice Agent", "icon": "voiceagent.png", "route": "voice_agent"},
     ]
 
     company_icon = icons.get(dept, "default.jpeg")
     company_name = display_names.get(dept, "Department")
+    category = request.args.get("cat", "public_services")
 
     return render_template(
         "modules.html",
         company_icon=company_icon,
         company_name=company_name,
         modules=modules_list,
+        category=category,
+        dept=dept,  # Add this
+        dept_display=display_names.get(dept, dept),  # Add this
     )
 
 
