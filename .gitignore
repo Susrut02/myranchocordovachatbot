@@ -52,3 +52,4 @@ Thumbs.db
 # FAISS index (if you don't want to include large binary files)
 faiss_index/
 
+ftb-app.zip
