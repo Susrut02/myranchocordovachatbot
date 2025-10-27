@@ -347,6 +347,31 @@ def modules(dept):
     )
 
 
+@app.route("/agent_catalog/<cat>/<dept>")
+@login_required
+def agent_catalog(cat, dept):
+    dept_display = dept.upper()
+
+    agents = [
+        {"name": "Enterprise Q&A:<br>PMO Agent", "route": "qa_projects"},
+        {"name": "Enterprise Q&A:<br>Operational Agent", "route": "qa_operations"},
+        {"name": "Refund & Filing<br>Assistant", "route": "oops"},
+        {"name": "Notice Explainer &<br>Resolution Agent", "route": "oops"},
+        {"name": "Payment Plan &<br>Collections Agent", "route": "oops"},
+        {"name": "Identity Verification &<br>Fraud Triage Agent", "route": "oops"},
+        {"name": "Correspondence Intake,<br>Summarization & Routing", "route": "oops"},
+        {"name": "Case Dossier &<br>Audit Prep Agent", "route": "oops"},
+    ]
+
+    return render_template(
+        "agent_catalog.html",
+        category=cat,
+        dept=dept,
+        dept_display=dept_display,
+        agents=agents,
+    )
+
+
 @app.route("/insights_api", methods=["POST"])
 @login_required
 def insights_api():

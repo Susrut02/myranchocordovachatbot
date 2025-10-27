@@ -25,7 +25,8 @@
     }
 
     /* Logo size constraints - prevent overflow */
-    .navbar img, .navbar-brand img {
+    .navbar img,
+    .navbar-brand img {
         max-height: 40px !important;
         height: auto !important;
         width: auto !important;
@@ -85,7 +86,8 @@
         margin-bottom: 5px !important;
     }
 
-    .form-control, .form-select {
+    .form-control,
+    .form-select {
         font-size: 0.9rem !important;
         padding: 10px 12px !important;
     }
@@ -102,7 +104,8 @@
         padding: 0 10px !important;
     }
 
-    .navbar img, .navbar-brand img {
+    .navbar img,
+    .navbar-brand img {
         max-height: 35px !important;
     }
 
@@ -117,20 +120,22 @@
     }
 }
 
-
 /* DASHBOARD STYLES */
 @media (min-width: 768px) {
-    .dashboard-container, .modules-container {
+    .dashboard-container,
+    .modules-container {
         width: 920px !important;
         padding: 25px 50px !important;
     }
 
-    .dashboard-title, .modules-title {
+    .dashboard-title,
+    .modules-title {
         font-size: 2.3rem !important;
         margin: 25px 0 35px 0 !important;
     }
 
-    .dashboard-tile, .module-card {
+    .dashboard-tile,
+    .module-card {
         width: 210px !important;
         height: 150px !important;
         min-width: 210px !important;
@@ -157,7 +162,8 @@
 }
 
 @media (max-width: 767px) {
-    .dashboard-title, .modules-title {
+    .dashboard-title,
+    .modules-title {
         font-size: 1.8rem !important;
         margin: 15px 0 25px 0 !important;
         padding: 0 10px !important;
@@ -170,21 +176,24 @@
         margin: 20px 0 25px 0 !important;
     }
 
-    .dashboard-container, .modules-container {
+    .dashboard-container,
+    .modules-container {
         width: 95% !important;
         padding: 20px 15px !important;
         border-width: 3px !important;
         border-radius: 22px !important;
     }
 
-    .dashboard-grid, .modules-grid {
+    .dashboard-grid,
+    .modules-grid {
         display: flex !important;
         flex-direction: column !important;
         gap: 15px !important;
         align-items: center !important;
     }
 
-    .dashboard-tile, .module-card {
+    .dashboard-tile,
+    .module-card {
         width: 280px !important;
         height: 140px !important;
         max-width: 280px !important;
@@ -210,15 +219,18 @@
 }
 
 @media (max-width: 480px) {
-    .dashboard-title, .modules-title {
+    .dashboard-title,
+    .modules-title {
         font-size: 1.5rem !important;
     }
 
-    .dashboard-container, .modules-container {
+    .dashboard-container,
+    .modules-container {
         padding: 15px 10px !important;
     }
 
-    .dashboard-tile, .module-card {
+    .dashboard-tile,
+    .module-card {
         width: 260px !important;
         height: 120px !important;
     }
@@ -235,17 +247,19 @@
 }
 
 /* Common tile styles */
-.dashboard-tile, .module-card {
+.dashboard-tile,
+.module-card {
     box-sizing: border-box !important;
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
-    border: 2px solid #888A90 !important;
+    border: 2px solid #888a90 !important;
     border-radius: 15px !important;
     background: white !important;
 }
 
-.dashboard-tile img, .module-icon {
+.dashboard-tile img,
+.module-icon {
     object-fit: contain !important;
     object-position: center !important;
 }
@@ -257,7 +271,7 @@
 
 .module-card:hover {
     transform: translateY(-2px) !important;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.1) !important;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1) !important;
 }
 
 .back-button {
@@ -458,13 +472,15 @@
 }
 
 .main-card {
-    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.06) !important;
+    box-shadow:
+        0 1px 3px 0 rgba(0, 0, 0, 0.1),
+        0 1px 2px 0 rgba(0, 0, 0, 0.06) !important;
     border: none !important;
     background: #fff !important;
 }
 
 .card-section:hover {
-    box-shadow: 0 2px 4px rgba(0,0,0,0.1) !important;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1) !important;
     transition: box-shadow 0.2s ease !important;
 }
 
@@ -661,7 +677,9 @@
 }
 
 .form-control {
-    transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out !important;
+    transition:
+        border-color 0.15s ease-in-out,
+        box-shadow 0.15s ease-in-out !important;
 }
 
 .btn-primary {

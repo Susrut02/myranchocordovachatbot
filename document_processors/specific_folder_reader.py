@@ -27,8 +27,7 @@ class ProjectDocumentProcessor(ClaudeLikeDocumentProcessor):
 
         # Use the appropriate folder_id for this processor
         # For ProjectDocumentProcessor: self.project_folder_id
-        # For OperationsDocumentProcessor: self.operations_folder_id
-        folder_id = self.project_folder_id  # or self.operations_folder_id
+        folder_id = self.project_folder_id
 
         print(f"  🔍 Searching in folder {folder_id}: '{query}'")
 
@@ -290,7 +289,7 @@ class ProjectDocumentProcessor(ClaudeLikeDocumentProcessor):
             print(f"🔍 Project discovery in folder: {self.project_folder_id}")
 
             # Search ONLY in this folder
-            result = self._search_files({"query": "project", "max_results": 50})
+            result = self._search_files({"query": "", "max_results": 50})
 
             if not result.get("success") or not result.get("files"):
                 print("⚠️ No project files found in folder")
@@ -379,7 +378,7 @@ class OperationsDocumentProcessor(ClaudeLikeDocumentProcessor):
 
             # SINGLE targeted search instead of multiple
             search_args = {
-                "query": "tax",  # Specific search term, NOT empty string
+                "query": "",  # Specific search term, NOT empty string
                 "max_results": 50,
             }
 
@@ -492,7 +491,7 @@ class OperationsDocumentProcessor(ClaudeLikeDocumentProcessor):
     def _discover_tax_documents_dynamically(self):
         """Discover with folder scoping if available"""
         # Build search arguments
-        search_args = {"query": "tax", "max_results": 100}
+        search_args = {"query": "", "max_results": 100}
 
         # Add folder ID to scope search if available (OPTIONAL)
         if hasattr(self, "operations_folder_id") and self.operations_folder_id:
@@ -544,25 +543,7 @@ class OperationsDocumentProcessor(ClaudeLikeDocumentProcessor):
         return discovered
 
     def _apply_category_filter(self, files):
-        """Filter for tax/operations files"""
-        filtered = []
-        for f in files:
-            name_lower = f.get("name", "").lower()
-            if any(
-                kw in name_lower
-                for kw in [
-                    "tax",
-                    "form",
-                    "540",
-                    "100",
-                    "568",
-                    "schedule",
-                    "operations",
-                    "compliance",
-                ]
-            ):
-                filtered.append(f)
-        return filtered
+        return files
 
     def _search_files(self, args):
         """Search with STRICT folder scoping"""
@@ -572,7 +553,7 @@ class OperationsDocumentProcessor(ClaudeLikeDocumentProcessor):
         # Use the appropriate folder_id for this processor
         # For ProjectDocumentProcessor: self.project_folder_id
         # For OperationsDocumentProcessor: self.operations_folder_id
-        folder_id = self.project_folder_id  # or self.operations_folder_id
+        folder_id = self.operations_folder_id  # or self.operations_folder_id
 
         print(f"  🔍 Searching in folder {folder_id}: '{query}'")
 
@@ -597,11 +578,14 @@ class OperationsDocumentProcessor(ClaudeLikeDocumentProcessor):
                     # Filter by query
                     if query:
                         query_lower = query.lower()
-                        filtered_files = [
-                            f
-                            for f in all_files
-                            if query_lower in f.get("name", "").lower()
-                        ]
+                        query_words = query_lower.split()  # Split into words
+                        filtered_files = []
+
+                        for f in all_files:
+                            filename_lower = f.get("name", "").lower()
+                            # File matches if it contains ANY word from the query
+                            if any(word in filename_lower for word in query_words):
+                                filtered_files.append(f)
                     else:
                         filtered_files = all_files
 
@@ -610,6 +594,15 @@ class OperationsDocumentProcessor(ClaudeLikeDocumentProcessor):
 
                     # CRITICAL: Verify files are actually in the target folder
                     verified_files = []
+
+                    print(
+                        f"  🔍 DEBUG: After category filter: {len(category_files)} files"
+                    )
+                    if category_files:
+                        sample = category_files[0]
+                        print(f"       Sample: {sample.get('name')}")
+                        print(f"       Parents: {sample.get('parents')}")
+
                     for f in category_files:
                         parents = f.get("parents", [])
                         if folder_id in parents:
@@ -621,6 +614,13 @@ class OperationsDocumentProcessor(ClaudeLikeDocumentProcessor):
 
                     category_files = verified_files
                     print(f"  ✅ Parent-verified: {len(category_files)} files")
+
+                    print(
+                        f"  🔍 DEBUG: After category filter: {len(category_files)} files"
+                    )
+                    if category_files:
+                        print(f"       Sample: {sample.get('name')}")
+                        print(f"       Parents: {sample.get('parents')}")
 
                     print(f"  ✓ Filtered to {len(category_files)} relevant files")
 
@@ -708,3 +708,85 @@ class OperationsDocumentProcessor(ClaudeLikeDocumentProcessor):
 
             traceback.print_exc()
             return {"success": False, "files": [], "total_found": 0}
+
+    def _get_file_metadata(self, args):
+        """Get file metadata - FOLDER SCOPED version"""
+        file_pattern = args.get("file_pattern", "")
+
+        print(f"  📋 Getting metadata from folder {self.project_folder_id}")
+
+        response = requests.post(
+            f"{self.http_server_url}/call_tool",
+            json={
+                "name": "search_gdrive_files",
+                "arguments": {
+                    "query": file_pattern,
+                    "max_results": 1000,
+                    "folder_id": self.project_folder_id,  # ← KEY!
+                },
+            },
+            timeout=15,
+        )
+
+        if response.status_code == 200:
+            result = response.json()
+            if result.get("success"):
+                files = result.get("data", [])
+
+                # Filter and verify
+                filtered_files = self._apply_category_filter(files)
+                verified_files = [
+                    f
+                    for f in filtered_files
+                    if self.project_folder_id in f.get("parents", [])
+                ]
+
+                print(f"  ✅ Metadata: {len(verified_files)} files")
+
+                metadata = {
+                    "total_files": len(verified_files),
+                    "file_types": {},
+                    "files_by_type": {},
+                    "files": [],
+                }
+
+                for file in verified_files:
+                    mime_type = file.get("mimeType", "unknown")
+                    file_type = self._mime_to_readable_type(mime_type)
+
+                    metadata["file_types"][file_type] = (
+                        metadata["file_types"].get(file_type, 0) + 1
+                    )
+
+                    if file_type not in metadata["files_by_type"]:
+                        metadata["files_by_type"][file_type] = []
+
+                    metadata["files_by_type"][file_type].append(
+                        {
+                            "id": file["id"],
+                            "name": file["name"],
+                            "size": file.get("size", "unknown"),
+                        }
+                    )
+
+                    metadata["files"].append(
+                        {"id": file["id"], "name": file["name"], "type": file_type}
+                    )
+
+                return {"success": True, "metadata": metadata}
+
+        return {"success": False, "error": "Failed to get metadata"}
+
+    def _mime_to_readable_type(self, mime_type):
+        """Convert MIME type to readable format"""
+        mapping = {
+            "text/csv": "CSV",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "Excel",
+            "application/pdf": "PDF",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "Word",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation": "PowerPoint",
+            "text/plain": "Text",
+            "application/json": "JSON",
+            "text/xml": "XML",
+        }
+        return mapping.get(mime_type, "Other")
