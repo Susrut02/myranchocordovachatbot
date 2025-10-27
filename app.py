@@ -58,6 +58,7 @@ login_manager = LoginManager()
 login_manager.init_app(app)
 login_manager.login_view = "login"
 
+MCP_GDRIVE_URL = os.getenv("MCP_GDRIVE_URL", "http://127.0.0.1:8000")
 
 # Initialize Anthropic client
 try:
@@ -71,98 +72,9 @@ except Exception as e:
 file_content_cache = {}
 folder_structure_cache = {}
 
-
-# Dummy user model
-class User(UserMixin):
-    def __init__(self, id, username, password):
-        self.id = id
-        self.username = username
-        self.password = password
-
-
-users = {"admin": User(1, "admin", "password123")}
-
-
-@login_manager.user_loader
-def load_user(user_id):
-    for user in users.values():
-        if user.id == int(user_id):
-            return user
-    return None
-
-
-def extract_viz_data_from_response(response_text, query):
-    """Extract real numerical data from your files for visualization"""
-    import re
-
-    viz_data = {}
-
-    # Filter out metadata lines FIRST before any pattern matching
-    lines = response_text.split("\n")
-    filtered_lines = []
-
-    skip_terms = [
-        "iterative",
-        "analysis complete",
-        "files accessed",
-        "session total",
-        "iteration",
-        "successfully processed",
-        "based on analysis",
-    ]
-
-    for line in lines:
-        if not any(term in line.lower() for term in skip_terms):
-            filtered_lines.append(line)
-
-    clean_text = "\n".join(filtered_lines)
-
-    # Now extract from clean text
-
-    # Pattern 1: Markdown list with dollar amounts
-    # Matches: - **Project Cost**: $3,648,615
-    list_pattern = (
-        r"[-\*]\s*\*?\*?([A-Za-z][A-Za-z\s]{2,40}?)\*?\*?:\s*\$?([\d,]+(?:\.\d+)?)"
-    )
-    list_matches = re.findall(list_pattern, clean_text)
-
-    if list_matches:
-        print(f"Found {len(list_matches)} list items with values")
-        for name, value_str in list_matches:
-            name = name.strip()
-            # Skip metadata-like names
-            if len(name) > 5 and not any(skip in name.lower() for skip in skip_terms):
-                try:
-                    value = float(value_str.replace(",", ""))
-                    if value > 1000:  # Reasonable threshold for project costs
-                        if "markdown_list_data" not in viz_data:
-                            viz_data["markdown_list_data"] = {}
-                        viz_data["markdown_list_data"][name] = value
-                        print(f"  Extracted: {name} = ${value:,.0f}")
-                except ValueError:
-                    continue
-
-    # Pattern 2: Table format (if present)
-    table_pattern = (
-        r"\|\s*([A-Za-z][A-Za-z\s\-\.]{3,40}?)\s*\|\s*\$?([\d,]+(?:\.\d+)?)\s*\|"
-    )
-    table_matches = re.findall(table_pattern, clean_text)
-
-    if table_matches:
-        print(f"Found {len(table_matches)} table rows")
-        for name, value_str in table_matches:
-            name = name.strip()
-            if len(name) > 3 and not any(skip in name.lower() for skip in skip_terms):
-                try:
-                    value = float(value_str.replace(",", ""))
-                    if value > 100:  # Reasonable threshold
-                        if "table_data" not in viz_data:
-                            viz_data["table_data"] = {}
-                        viz_data["table_data"][name] = value
-                except ValueError:
-                    continue
-
-    return viz_data if viz_data else None
+# We use this to for the project management and operation Q&A pages, to read the files
+project_processor = None
+operations_processor = None
 
 
 def clean_and_format_response(response_text):
@@ -222,6 +134,30 @@ def clean_and_format_response(response_text):
     response_text = re.sub(r"(#{1,3}\s[^\n]+)\n([^\n#])", r"\1\n\n\2", response_text)
 
     return response_text.strip()
+
+
+#####################################################
+#### ALL THE DIFFERENT PAGES' ROUTES IN THIS APP ####
+#####################################################
+
+
+# Dummy user model
+class User(UserMixin):
+    def __init__(self, id, username, password):
+        self.id = id
+        self.username = username
+        self.password = password
+
+
+users = {"admin": User(1, "admin", "password123")}
+
+
+@login_manager.user_loader
+def load_user(user_id):
+    for user in users.values():
+        if user.id == int(user_id):
+            return user
+    return None
 
 
 @app.route("/", methods=["GET", "POST"])
@@ -359,6 +295,58 @@ def insights():
     )
 
 
+### This routes to the modules page ###
+@app.route("/modules/<dept>")
+@login_required
+def modules(dept):
+    icons = {
+        "ftb": "ftb.jpeg",
+        "dmv": "dmv.jpeg",
+        "sanjose": "sanjose.jpeg",
+        "edd": "edd.jpeg",
+        "fiscal": "fiscal.jpeg",
+        "ranchocordova": "ranchocordova.jpeg",
+        "calpers": "calpers.jpeg",
+        "cdfa": "cdfa.jpeg",
+        "energy": "energy.jpeg",
+    }
+
+    display_names = {
+        "ftb": "FTB",
+        "dmv": "DMV",
+        "sanjose": "San Jose",
+        "edd": "EDD",
+        "fiscal": "Fi$cal",
+        "ranchocordova": "Rancho Cordova",
+        "calpers": "CalPERS",
+        "cdfa": "CDFA",
+        "energy": "Energy",
+    }
+
+    modules_list = [
+        {"name": "Agent Catalog", "icon": "qa.png", "route": "qa_page"},
+        {"name": "Workflow", "icon": "workflow.png", "route": "oops"},
+        {"name": "Transaction", "icon": "transaction.png", "route": "oops"},
+        {"name": "Insights", "icon": "insights.png", "route": "insights"},
+        {"name": "Data Management", "icon": "datamanagement.png", "route": "oops"},
+        {"name": "Voice Agent", "icon": "voiceagent.png", "route": "voice_agent"},
+    ]
+
+    company_icon = icons.get(dept, "default.jpeg")
+    company_name = display_names.get(dept, "Department")
+    category = request.args.get("cat", "public_services")
+
+    return render_template(
+        "modules.html",
+        company_icon=company_icon,
+        company_name=company_name,
+        modules=modules_list,
+        category=category,
+        dept=dept,  # Add this
+        dept_display=display_names.get(dept, dept),  # Add this
+    )
+
+
 @app.route("/insights_api", methods=["POST"])
 @login_required
 def insights_api():
@@ -487,10 +475,6 @@ def insights_api():
         return jsonify({"answer": f"System error: {str(e)}"})
 
 
-project_processor = None
-operations_processor = None
-
-
 @app.route("/qa_projects")
 @login_required
 def qa_projects():
@@ -520,9 +504,6 @@ def qa_operations():
     )
 
 
-MCP_GDRIVE_URL = os.getenv("MCP_GDRIVE_URL", "http://127.0.0.1:8000")
-
-
 @app.route("/qa_api", methods=["POST"])
 @login_required
 def qa_api():
@@ -535,7 +516,7 @@ def qa_api():
         if query == "__INITIALIZE_DISCOVERY__":
             print("🔧 Step 2: Initializing new processor for discovery")
             if project_processor is None:
-                project_processor = ClaudeLikeDocumentProcessor(
+                project_processor = ProjectDocumentProcessor(
                     MCP_GDRIVE_URL, claude_client
                 )
 
@@ -573,10 +554,7 @@ def qa_api():
             return jsonify({"answer": "Please provide a valid question."})
 
         if project_processor is None:
-            print("🔧 Step 2: Initializing new processor")
-            project_processor = ClaudeLikeDocumentProcessor(
-                MCP_GDRIVE_URL, claude_client
-            )
+            project_processor = ProjectDocumentProcessor(MCP_GDRIVE_URL, claude_client)
         else:
             print(
                 f"📄 Step 2: Using existing processor - {len(project_processor.session_context.get('files_mentioned', {}))} files"
@@ -605,11 +583,6 @@ def qa_api():
         if should_visualize:
             # First try the main extraction method
             viz_data = project_processor._extract_numerical_data_from_response(response)
-
-            # If that fails, try the fallback method
-            if not viz_data:
-                viz_data = extract_viz_data_from_response(response, query)
-                print(f"Using fallback extraction method")
 
             if viz_data:
                 total_items = sum(
@@ -907,75 +880,17 @@ def extract_and_format_table(response_text):
     return None
 
 
-# Keep only the real data extraction function - remove the fallback functions
-def extract_viz_data_from_response(response_text, query):
-    """Extract ONLY real numerical data from the response - no fallbacks"""
-    import re
-
-    viz_data = {}
-
-    # Extract different types of data based on patterns in your actual files
-    patterns = {
-        # Project costs with names: "Project Alpha: $150,000"
-        "project_costs": r"(?:project|initiative)\s+([^:\n]+):\s*\$?([\d,]+\.?\d*)",
-        # Budget categories: "Personnel: $45,000"
-        "budget_items": r"([A-Za-z\s]+(?:budget|cost|expense|personnel|technology|infrastructure|training)?):\s*\$?([\d,]+\.?\d*)",
-        # Efficiency scores: "Team A efficiency: 4.2/5"
-        "efficiency_scores": r"([^:\n]+)\s+(?:efficiency|score|rating|performance):\s*([\d\.]+)(?:/5)?",
-        # Percentages: "Availability: 95.5%"
-        "percentages": r"([^:\n]+):\s*([\d\.]+)%",
-        # Time periods: "Q1 2024: $100,000"
-        "temporal_data": r"(Q[1-4]\s*20\d{2}|20\d{2}[\-\s]Q[1-4]|[A-Z][a-z]+\s*20\d{2}):\s*\$?([\d,]+\.?\d*)",
-    }
-
-    for pattern_name, pattern in patterns.items():
-        matches = re.findall(pattern, response_text, re.IGNORECASE)
-        if matches:
-            processed_data = {}
-            for match in matches:
-                try:
-                    if len(match) >= 2:
-                        name = match[0].strip()
-                        value_str = match[1].replace(",", "")
-                        if (
-                            value_str and name and len(name) > 2
-                        ):  # More strict filtering
-                            value = float(value_str)
-                            if value > 0:
-                                processed_data[name] = value
-                except (ValueError, IndexError):
-                    continue
-
-            # Only include if we have at least 2 meaningful data points
-            if processed_data and len(processed_data) >= 2:
-                viz_data[pattern_name] = processed_data
-                print(f"Found {pattern_name}: {processed_data}")
-
-    return viz_data if viz_data else None
-
-
-# Add endpoint to view session context
-@app.route("/session_context", methods=["GET"])
+### This routes to the voice agent page ###
+@app.route("/voice_agent")
 @login_required
-def view_session_context():
-    global document_processor
-
-    if document_processor is None:
-        return jsonify({"status": "No active session"})
-
-    return jsonify(
-        {
-            "session_active": True,
-            "files_mentioned": len(
-                document_processor.session_context["files_mentioned"]
-            ),
-            "topics_discussed": document_processor.session_context["topics_discussed"],
-            "session_summary": document_processor.session_context["session_summary"],
-            "conversation_length": len(document_processor.conversation_history),
-        }
-    )
+def voice_agent():
+    """Voice Agent Page"""
+    return render_template("voice_agent.html")
 
 
+#####################################################
+#### RELATED TO SESSION CACHE AND FOR INSPECTION ####
+#####################################################
 # Add a simple cache inspection endpoint
 @app.route("/inspect_cache")
 @login_required
@@ -1011,62 +926,26 @@ def cache_status():
     )
 
 
-@app.route("/modules/<dept>")
+# Add endpoint to view session context
+@app.route("/session_context", methods=["GET"])
 @login_required
-def modules(dept):
-    icons = {
-        "ftb": "ftb.jpeg",
-        "dmv": "dmv.jpeg",
-        "sanjose": "sanjose.jpeg",
-        "edd": "edd.jpeg",
-        "fiscal": "fiscal.jpeg",
-        "ranchocordova": "ranchocordova.jpeg",
-        "calpers": "calpers.jpeg",
-        "cdfa": "cdfa.jpeg",
-        "energy": "energy.jpeg",
-    }
+def view_session_context():
+    global document_processor
 
-    display_names = {
-        "ftb": "FTB",
-        "dmv": "DMV",
-        "sanjose": "San Jose",
-        "edd": "EDD",
-        "fiscal": "Fi$cal",
-        "ranchocordova": "Rancho Cordova",
-        "calpers": "CalPERS",
-        "cdfa": "CDFA",
-        "energy": "Energy",
-    }
+    if document_processor is None:
+        return jsonify({"status": "No active session"})
 
-    modules_list = [
-        {"name": "Agent Catalog", "icon": "qa.png", "route": "qa_page"},
-        {"name": "Workflow", "icon": "workflow.png", "route": "oops"},
-        {"name": "Transaction", "icon": "transaction.png", "route": "oops"},
-        {"name": "Insights", "icon": "insights.png", "route": "insights"},
-        {"name": "Data Management", "icon": "datamanagement.png", "route": "oops"},
-        {"name": "Voice Agent", "icon": "voiceagent.png", "route": "voice_agent"},
-    ]
-
-    company_icon = icons.get(dept, "default.jpeg")
-    company_name = display_names.get(dept, "Department")
-    category = request.args.get("cat", "public_services")
-
-    return render_template(
-        "modules.html",
-        company_icon=company_icon,
-        company_name=company_name,
-        modules=modules_list,
-        category=category,
-        dept=dept,  # Add this
-        dept_display=display_names.get(dept, dept),  # Add this
+    return jsonify(
+        {
+            "session_active": True,
+            "files_mentioned": len(
+                document_processor.session_context["files_mentioned"]
+            ),
+            "topics_discussed": document_processor.session_context["topics_discussed"],
+            "session_summary": document_processor.session_context["session_summary"],
+            "conversation_length": len(document_processor.conversation_history),
+        }
     )
-
-
-@app.route("/voice_agent")
-@login_required
-def voice_agent():
-    """Voice Agent Page"""
-    return render_template("voice_agent.html")
 
 
 @app.route("/debug_routes", methods=["GET"])

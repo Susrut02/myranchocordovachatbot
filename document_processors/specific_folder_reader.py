@@ -21,14 +21,83 @@ class ProjectDocumentProcessor(ClaudeLikeDocumentProcessor):
         self.project_folder_id = "1_RuIezT1KN8miQ_3_167rkCXP9ZoZq35"
 
     def _search_files(self, args):
-        """Override to FORCE folder-scoped search only"""
+        """Search with STRICT folder scoping"""
         query = args.get("query", "")
         max_results = args.get("max_results", 20)
 
-        print(f"  🔍 Project search in folder: '{query}' (max {max_results})")
+        # Use the appropriate folder_id for this processor
+        # For ProjectDocumentProcessor: self.project_folder_id
+        # For OperationsDocumentProcessor: self.operations_folder_id
+        folder_id = self.project_folder_id  # or self.operations_folder_id
+
+        print(f"  🔍 Searching in folder {folder_id}: '{query}'")
 
         try:
-            # FORCE folder scope - don't search outside
+            # METHOD 1: List folder contents directly (MOST RELIABLE)
+            print("  📂 Trying folder listing method...")
+            response = requests.post(
+                f"{self.http_server_url}/call_tool",
+                json={
+                    "name": "list_folder_contents",
+                    "arguments": {"folder_id": folder_id, "max_results": 1000},
+                },
+                timeout=10,
+            )
+
+            if response.status_code == 200:
+                result = response.json()
+                if result.get("success"):
+                    all_files = result.get("data", [])
+                    print(f"  📂 Folder listing: {len(all_files)} files")
+
+                    # Filter by query
+                    if query:
+                        query_lower = query.lower()
+                        filtered_files = [
+                            f
+                            for f in all_files
+                            if query_lower in f.get("name", "").lower()
+                        ]
+                    else:
+                        filtered_files = all_files
+
+                    # Apply category filter (project-specific or tax-specific)
+                    category_files = self._apply_category_filter(filtered_files)
+
+                    # CRITICAL: Verify files are actually in the target folder
+                    verified_files = []
+                    for f in category_files:
+                        parents = f.get("parents", [])
+                        if folder_id in parents:
+                            verified_files.append(f)
+                        else:
+                            print(
+                                f"  🚫 REJECTED: '{f.get('name')}' (parents: {parents})"
+                            )
+
+                    category_files = verified_files
+                    print(f"  ✅ Parent-verified: {len(category_files)} files")
+
+                    print(f"  ✓ Filtered to {len(category_files)} relevant files")
+
+                    return {
+                        "success": True,
+                        "files": [
+                            {
+                                "id": f["id"],
+                                "name": f["name"],
+                                "type": f.get("mimeType", "unknown"),
+                                "size": f.get("size", "unknown"),
+                                "modified": f.get("modifiedTime", "unknown"),
+                            }
+                            for f in category_files[:max_results]
+                        ],
+                        "total_found": len(category_files),
+                        "search_method": "folder_listing",
+                    }
+
+            # METHOD 2: Fallback to search with folder_id
+            print("  🔍 Falling back to search method...")
             response = requests.post(
                 f"{self.http_server_url}/call_tool",
                 json={
@@ -36,65 +105,168 @@ class ProjectDocumentProcessor(ClaudeLikeDocumentProcessor):
                     "arguments": {
                         "query": query,
                         "max_results": max_results,
-                        "folder_id": self.project_folder_id,  # ALWAYS use folder
+                        "folder_id": folder_id,  # CRITICAL: Pass folder_id
                     },
                 },
-                timeout=10,  # Reduced timeout
+                timeout=10,
             )
 
-            all_files = []
             if response.status_code == 200:
                 result = response.json()
                 if result.get("success"):
-                    files_found = result.get("data", [])
+                    files = result.get("data", [])
+                    category_files = self._apply_category_filter(files)
+                    # CRITICAL: Verify files are actually in the target folder
+                    verified_files = []
+                    for f in category_files:
+                        parents = f.get("parents", [])
+                        if folder_id in parents:
+                            verified_files.append(f)
+                        else:
+                            print(
+                                f"  🚫 REJECTED: '{f.get('name')}' (parents: {parents})"
+                            )
 
-                    # Filter for project-related files
-                    for f in files_found:
-                        file_name_lower = f.get("name", "").lower()
-                        if any(
-                            kw in file_name_lower
-                            for kw in [
-                                "project",
-                                "plan",
-                                "milestone",
-                                "timeline",
-                                "budget",
-                                "resource",
-                                "task",
-                                "deliverable",
-                                "roadmap",
-                            ]
-                        ):
-                            all_files.append(f)
+                    category_files = verified_files
+                    print(f"  ✅ Parent-verified: {len(category_files)} files")
 
-                    print(f"  ✓ Found {len(all_files)} project files in folder")
+                    print(f"  ✓ Search found {len(category_files)} files")
+
+                    return {
+                        "success": True,
+                        "files": [
+                            {
+                                "id": f["id"],
+                                "name": f["name"],
+                                "type": f.get("mimeType", "unknown"),
+                                "size": f.get("size", "unknown"),
+                                "modified": f.get("modifiedTime", "unknown"),
+                            }
+                            for f in category_files
+                        ],
+                        "total_found": len(category_files),
+                        "search_method": "search_with_folder_id",
+                    }
                 else:
-                    print(f"  ⚠️ Search failed: {result.get('error', 'unknown')}")
+                    print(f"  ⚠️ Search failed: {result.get('error')}")
             else:
                 print(f"  ⚠️ HTTP {response.status_code}")
 
-            return {
-                "success": len(all_files) > 0,
-                "files": [
-                    {
-                        "id": f["id"],
-                        "name": f["name"],
-                        "type": f.get("mimeType", "unknown"),
-                        "size": f.get("size", "unknown"),
-                        "modified": f.get("modifiedTime", "unknown"),
-                    }
-                    for f in all_files
-                ],
-                "total_found": len(all_files),
-                "search_location": f"project_folder_{self.project_folder_id}",
-            }
+            return {"success": False, "files": [], "total_found": 0}
 
         except requests.Timeout:
-            print("  ⏱️ Project search timed out")
+            print("  ⏱️ Search timed out")
             return {"success": False, "files": [], "total_found": 0}
         except Exception as e:
-            print(f"  ❌ Project search error: {e}")
+            print(f"  ❌ Search error: {e}")
+            import traceback
+
+            traceback.print_exc()
             return {"success": False, "files": [], "total_found": 0}
+
+    def _apply_category_filter(self, files):
+        """Filter for project-related files"""
+        filtered = []
+        for f in files:
+            name_lower = f.get("name", "").lower()
+            if any(
+                kw in name_lower
+                for kw in [
+                    "project",
+                    "plan",
+                    "milestone",
+                    "timeline",
+                    "budget",
+                    "resource",
+                    "task",
+                    "deliverable",
+                    "roadmap",
+                ]
+            ):
+                filtered.append(f)
+        return filtered
+
+    def _get_file_metadata(self, args):
+        """Get file metadata - FOLDER SCOPED version"""
+        file_pattern = args.get("file_pattern", "")
+
+        print(f"  📋 Getting metadata from folder {self.project_folder_id}")
+
+        response = requests.post(
+            f"{self.http_server_url}/call_tool",
+            json={
+                "name": "search_gdrive_files",
+                "arguments": {
+                    "query": file_pattern,
+                    "max_results": 1000,
+                    "folder_id": self.project_folder_id,  # ← KEY!
+                },
+            },
+            timeout=15,
+        )
+
+        if response.status_code == 200:
+            result = response.json()
+            if result.get("success"):
+                files = result.get("data", [])
+
+                # Filter and verify
+                filtered_files = self._apply_category_filter(files)
+                verified_files = [
+                    f
+                    for f in filtered_files
+                    if self.project_folder_id in f.get("parents", [])
+                ]
+
+                print(f"  ✅ Metadata: {len(verified_files)} files")
+
+                metadata = {
+                    "total_files": len(verified_files),
+                    "file_types": {},
+                    "files_by_type": {},
+                    "files": [],
+                }
+
+                for file in verified_files:
+                    mime_type = file.get("mimeType", "unknown")
+                    file_type = self._mime_to_readable_type(mime_type)
+
+                    metadata["file_types"][file_type] = (
+                        metadata["file_types"].get(file_type, 0) + 1
+                    )
+
+                    if file_type not in metadata["files_by_type"]:
+                        metadata["files_by_type"][file_type] = []
+
+                    metadata["files_by_type"][file_type].append(
+                        {
+                            "id": file["id"],
+                            "name": file["name"],
+                            "size": file.get("size", "unknown"),
+                        }
+                    )
+
+                    metadata["files"].append(
+                        {"id": file["id"], "name": file["name"], "type": file_type}
+                    )
+
+                return {"success": True, "metadata": metadata}
+
+        return {"success": False, "error": "Failed to get metadata"}
+
+    def _mime_to_readable_type(self, mime_type):
+        """Convert MIME type to readable format"""
+        mapping = {
+            "text/csv": "CSV",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "Excel",
+            "application/pdf": "PDF",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "Word",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation": "PowerPoint",
+            "text/plain": "Text",
+            "application/json": "JSON",
+            "text/xml": "XML",
+        }
+        return mapping.get(mime_type, "Other")
 
     def _initialize_document_awareness(self):
         """Project discovery with STRICT folder scoping"""
@@ -371,69 +543,168 @@ class OperationsDocumentProcessor(ClaudeLikeDocumentProcessor):
 
         return discovered
 
+    def _apply_category_filter(self, files):
+        """Filter for tax/operations files"""
+        filtered = []
+        for f in files:
+            name_lower = f.get("name", "").lower()
+            if any(
+                kw in name_lower
+                for kw in [
+                    "tax",
+                    "form",
+                    "540",
+                    "100",
+                    "568",
+                    "schedule",
+                    "operations",
+                    "compliance",
+                ]
+            ):
+                filtered.append(f)
+        return filtered
+
     def _search_files(self, args):
-        """Search with folder scoping - USING BATCH SEARCH"""
+        """Search with STRICT folder scoping"""
         query = args.get("query", "")
         max_results = args.get("max_results", 20)
 
-        # Build tax-specific search variations
-        tax_queries = []
-        if query:
-            tax_queries = [query, f"{query} tax", f"form {query}"]
-        else:
-            tax_queries = ["form 540", "form 100", "schedule ca", "tax"]
+        # Use the appropriate folder_id for this processor
+        # For ProjectDocumentProcessor: self.project_folder_id
+        # For OperationsDocumentProcessor: self.operations_folder_id
+        folder_id = self.project_folder_id  # or self.operations_folder_id
 
-        # Limit to 5 queries
-        tax_queries = tax_queries[:5]
+        print(f"  🔍 Searching in folder {folder_id}: '{query}'")
 
-        # USE BATCH SEARCH with optional folder scoping
-        all_files = []
-        seen_ids = set()
+        try:
+            # METHOD 1: List folder contents directly (MOST RELIABLE)
+            print("  📂 Trying folder listing method...")
+            response = requests.post(
+                f"{self.http_server_url}/call_tool",
+                json={
+                    "name": "list_folder_contents",
+                    "arguments": {"folder_id": folder_id, "max_results": 1000},
+                },
+                timeout=10,
+            )
 
-        # If folder ID exists, scope the searches
-        if hasattr(self, "operations_folder_id") and self.operations_folder_id:
-            # Sequential but folder-scoped (faster because smaller search space)
-            for search_query in tax_queries:
-                try:
-                    response = requests.post(
-                        f"{self.http_server_url}/call_tool",
-                        json={
-                            "name": "search_gdrive_files",
-                            "arguments": {
-                                "query": search_query,
-                                "max_results": max_results,
-                                "folder_id": self.operations_folder_id,  # SCOPE TO FOLDER
-                            },
-                        },
-                        timeout=5,
-                    )
+            if response.status_code == 200:
+                result = response.json()
+                if result.get("success"):
+                    all_files = result.get("data", [])
+                    print(f"  📂 Folder listing: {len(all_files)} files")
 
-                    if response.status_code == 200:
-                        result = response.json()
-                        if result.get("success"):
-                            for f in result.get("data", []):
-                                if f["id"] not in seen_ids:
-                                    all_files.append(f)
-                                    seen_ids.add(f["id"])
+                    # Filter by query
+                    if query:
+                        query_lower = query.lower()
+                        filtered_files = [
+                            f
+                            for f in all_files
+                            if query_lower in f.get("name", "").lower()
+                        ]
+                    else:
+                        filtered_files = all_files
 
-                    if len(all_files) >= max_results:
-                        break
+                    # Apply category filter (project-specific or tax-specific)
+                    category_files = self._apply_category_filter(filtered_files)
 
-                except Exception as e:
-                    print(f"Search error: {e}")
-                    continue
-        else:
-            # No folder ID - use parallel batch search
-            all_files = self._batch_search_files(tax_queries, max_results)
+                    # CRITICAL: Verify files are actually in the target folder
+                    verified_files = []
+                    for f in category_files:
+                        parents = f.get("parents", [])
+                        if folder_id in parents:
+                            verified_files.append(f)
+                        else:
+                            print(
+                                f"  🚫 REJECTED: '{f.get('name')}' (parents: {parents})"
+                            )
 
-        return {
-            "success": True,
-            "files": [
-                {"id": f["id"], "name": f["name"], "type": f.get("mimeType", "unknown")}
-                for f in all_files[:max_results]
-            ],
-            "total_found": len(all_files),
-            "search_location": "operations_folder"
-            if hasattr(self, "operations_folder_id")
-            else "global_search",
-        }
+                    category_files = verified_files
+                    print(f"  ✅ Parent-verified: {len(category_files)} files")
+
+                    print(f"  ✓ Filtered to {len(category_files)} relevant files")
+
+                    return {
+                        "success": True,
+                        "files": [
+                            {
+                                "id": f["id"],
+                                "name": f["name"],
+                                "type": f.get("mimeType", "unknown"),
+                                "size": f.get("size", "unknown"),
+                                "modified": f.get("modifiedTime", "unknown"),
+                            }
+                            for f in category_files[:max_results]
+                        ],
+                        "total_found": len(category_files),
+                        "search_method": "folder_listing",
+                    }
+
+            # METHOD 2: Fallback to search with folder_id
+            print("  🔍 Falling back to search method...")
+            response = requests.post(
+                f"{self.http_server_url}/call_tool",
+                json={
+                    "name": "search_gdrive_files",
+                    "arguments": {
+                        "query": query,
+                        "max_results": max_results,
+                        "folder_id": folder_id,  # CRITICAL: Pass folder_id
+                    },
+                },
+                timeout=10,
+            )
+
+            if response.status_code == 200:
+                result = response.json()
+                if result.get("success"):
+                    files = result.get("data", [])
+
+                    category_files = self._apply_category_filter(files)
+                    # CRITICAL: Verify files are actually in the target folder
+                    verified_files = []
+                    for f in category_files:
+                        parents = f.get("parents", [])
+                        if folder_id in parents:
+                            verified_files.append(f)
+                        else:
+                            print(
+                                f"  🚫 REJECTED: '{f.get('name')}' (parents: {parents})"
+                            )
+
+                    category_files = verified_files
+                    print(f"  ✅ Parent-verified: {len(category_files)} files")
+
+                    print(f"  ✓ Search found {len(category_files)} files")
+
+                    return {
+                        "success": True,
+                        "files": [
+                            {
+                                "id": f["id"],
+                                "name": f["name"],
+                                "type": f.get("mimeType", "unknown"),
+                                "size": f.get("size", "unknown"),
+                                "modified": f.get("modifiedTime", "unknown"),
+                            }
+                            for f in category_files
+                        ],
+                        "total_found": len(category_files),
+                        "search_method": "search_with_folder_id",
+                    }
+                else:
+                    print(f"  ⚠️ Search failed: {result.get('error')}")
+            else:
+                print(f"  ⚠️ HTTP {response.status_code}")
+
+            return {"success": False, "files": [], "total_found": 0}
+
+        except requests.Timeout:
+            print("  ⏱️ Search timed out")
+            return {"success": False, "files": [], "total_found": 0}
+        except Exception as e:
+            print(f"  ❌ Search error: {e}")
+            import traceback
+
+            traceback.print_exc()
+            return {"success": False, "files": [], "total_found": 0}

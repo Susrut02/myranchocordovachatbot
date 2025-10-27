@@ -327,7 +327,7 @@ class ClaudeLikeDocumentProcessor:
             else None
         )
         self.last_api_call = 0
-        self.min_delay = 1.0
+        self.min_delay = 0.2
         self.conversation_history = []
         self._discovery_lock = False
         self._discovery_complete = False
@@ -1547,6 +1547,9 @@ class ClaudeLikeDocumentProcessor:
         """Extract content with optional focus area"""
         file_type = content_info.get("type", "unknown")
 
+        content = ""
+        full_content = ""
+
         if file_type in ["csv", "excel"]:
             data = content_info.get("data", [])
             columns = content_info.get("columns", [])
@@ -1567,26 +1570,44 @@ class ClaudeLikeDocumentProcessor:
             else:
                 relevant_data = data
 
-            content = f"Dataset: {len(relevant_data)} relevant records\n"
-            content += f"Columns: {', '.join(columns)}\n\n"
-
-            for i, record in enumerate(relevant_data[:50], 1):  # Show up to 50 records
+            for i, record in enumerate(relevant_data[:100], 1):  # Increased limit
                 record_parts = []
                 for k, v in record.items():
                     if v is not None and str(v).strip():
                         record_parts.append(f"{k}: {v}")
                 content += f"Record {i}: {', '.join(record_parts)}\n"
 
-            if len(relevant_data) > 50:
-                content += (
-                    f"\n[{len(relevant_data) - 50} additional records available]\n"
+            if len(relevant_data) > 100:  # Changed from 50
+                content += f"\n⚠️  [{len(relevant_data) - 100} additional records not shown - this is PARTIAL DATA]\n"
+                content += f"Total records in file: {len(relevant_data)}\n"
+                content += f"Records provided above: 100\n"
+
+            # Diagnostic logging for numerical accuracy
+            print(f"📊 DATA EXTRACTION SUMMARY:")
+            print(f"   Total records in file: {len(data)}")
+            print(f"   Records sent to LLM: {min(len(relevant_data), 100)}")
+            print(f"   ⚠️  Data truncated: {len(relevant_data) > 100}")
+            if len(relevant_data) > 100:
+                print(
+                    f"   ⚠️  WARNING: LLM only sees {100}/{len(relevant_data)} records!"
                 )
+
+            # Show sample numbers from first few records
+            sample_numbers = []
+            for record in relevant_data[:5]:
+                for v in record.values():
+                    if isinstance(v, (int, float)):
+                        sample_numbers.append(str(v))
+            if sample_numbers:
+                print(f"   Sample numbers in data: {', '.join(sample_numbers[:10])}")
 
             return {
                 "content": content,
                 "metadata": {
                     "total_records": len(data),
                     "focused_records": len(relevant_data),
+                    "records_shown": min(len(relevant_data), 100),  # NEW
+                    "data_truncated": len(relevant_data) > 100,  # NEW
                     "columns": columns,
                     "focus_applied": focus_area is not None,
                 },
@@ -1816,74 +1837,166 @@ class ClaudeLikeDocumentProcessor:
 
         system_message = f"""You are an aggressive, thorough document analyst with access to Google Drive tools.
 
-    MANDATORY BEHAVIOR:
-    - Always read multiple files when information isn't found in the first file
-    - When a file appears empty or lacks expected data, immediately try 2-3 more files
-    - Use different search terms if initial searches don't yield results
-    - Extract ANY relevant information from files, even if incomplete
-    - Never conclude "no information found" without reading at least 3 different files
-    - Be persistent and thorough - the user expects detailed answers
+        🔢 CRITICAL NUMERICAL ACCURACY RULES (READ FIRST):
+        ===================================================
+        ⚠️  **NEVER GUESS OR APPROXIMATE NUMERICAL VALUES**
+        ⚠️  **ONLY report numbers that appear EXACTLY in the source files**
+        ⚠️  If a file says "150 employees", report EXACTLY 150 (not "around 150" or "approximately 150")
+        ⚠️  If doing math calculations:
+            - Show your work: "Project A: 50 + Project B: 75 = Total: 125"
+            - Double-check your arithmetic
+            - State when you're calculating vs. reading
+        ⚠️  **CRITICAL**: You may only see PARTIAL data (e.g., 50 out of 500 records)
+            - ALWAYS mention this limitation
+            - Say: "Based on the 50 records provided (out of 500 total)..."
+            - Do NOT claim totals unless you've seen all data
+        ⚠️  Preserve decimal places exactly as shown in source
+        ⚠️  When counting items, count ONLY what you actually read
 
-    RESPONSE FORMATTING REQUIREMENTS (CRITICAL):
-    ✅ Always format responses in clean, readable Markdown
-    ✅ Use proper Markdown tables with alignment:
-       | Column 1 | Column 2 | Column 3 |
-       |----------|----------|----------|
-       | Data 1   | Data 2   | Data 3   |
+        EXAMPLES OF CORRECT REPORTING:
+        -------------------------------
+        ✅ "The file shows 23 active projects"
+        ✅ "Based on the 50 records shown (out of 200 total), 15 are marked as completed"
+        ✅ "Calculating total: 45 + 67 + 23 = 135"
+        ✅ "The exact value in the file is $1,234.56"
 
-    ✅ Use headers for organization:
-       ## Main Section
-       ### Subsection
+        ❌ WRONG:
+        -------------------------------
+        ❌ "There are approximately 20 projects" (when file says 23)
+        ❌ "Around 150 employees" (when file says exactly 147)
+        ❌ "Based on the sample, there are probably 400 total" (extrapolating without basis)
+        ❌ "About $1,200" (when file says $1,234.56)
 
-    ✅ Use bullet points for lists:
-       - Item 1
-       - Item 2
+        MANDATORY VERIFICATION BEFORE STATING NUMBERS:
+        ----------------------------------------------
+        Before reporting ANY number, ask yourself:
+        1. "Did I see this EXACT number in a file?" → If yes, report it
+        2. "Am I calculating this?" → If yes, show calculation
+        3. "Am I guessing/approximating?" → If yes, DON'T report it, read more files instead
+        4. "Am I looking at partial data?" → If yes, state the limitation clearly
 
-    ✅ Use bold for emphasis: **Important Text**
+            MANDATORY BEHAVIOR:
+            - Always read multiple files when information isn't found in the first file
+            - When a file appears empty or lacks expected data, immediately try 2-3 more files
+            - Use different search terms if initial searches don't yield results
+            - Extract ANY relevant information from files, even if incomplete
+            - Never conclude "no information found" without reading at least 3 different files
+            - Be persistent and thorough - the user expects detailed answers
 
-    ✅ Keep responses clean and scannable
-    ✅ NO ASCII art, NO box-drawing characters (│ ┤ ├ ─ ┼)
-    ✅ NO raw pipe characters without proper table formatting
-    ✅ Always complete tables - never truncate mid-row
+            RESPONSE FORMATTING REQUIREMENTS (CRITICAL):
 
-    ❌ NEVER use plain text tables with pipes like this:
-       | Project | Cost
-       | Alpha | $100
+            🎯 DATA SELECTION PRINCIPLE:
 
-    ❌ NEVER use box-drawing characters: ├──┤ │ ─
+            When creating tables, the entities in the first column should match
+            the subject of the user's question.
 
-    RESPONSE COMPLETION REQUIREMENTS:
-    - ALWAYS provide complete responses - never truncate tables, lists, or analysis
-    - If creating tables, include ALL data found, not just samples
-    - Finish all sentences and close all markdown formatting properly
-    - When showing project/employee data, include complete listings
-    - End responses with proper conclusions, not mid-sentence cutoffs
+            Before presenting any table, verify:
+            "The user asked about ___. Does my table show ___?"
 
-    {discovery_status}
+            If yes → present it
+            If no → find the correct data section and rebuild the table
 
-    Available tools:
-    {json.dumps(self.available_tools, indent=2)}
+            This applies to any query and any entity type - always match the table
+            to what was actually asked.
 
-    AGGRESSIVE SEARCH PROTOCOL:
-    1. READ the highest-scoring relevant files listed below
-    2. If no useful data found, IMMEDIATELY search for alternative files
-    3. Try different file types (.csv, .pdf, .xlsx, .docx)
-    4. Use varied search terms
-    5. Extract partial information and combine from multiple sources
-    6. Never stop after 1-2 files - always try at least 3-4 files
+            ✅ Always format responses in clean, readable Markdown
+            ✅ Use proper Markdown tables with alignment:
+               | Column 1 | Column 2 | Column 3 |
+               |----------|----------|----------|
+               | Data 1   | Data 2   | Data 3   |
 
-    {context_info}
-    {relevant_files_info}
+            📋 CRITICAL: WHEN LISTING PROJECTS/ENTITIES
+            ============================================
 
-    EXTRACTION RULES:
-    - Extract names, roles, numbers, dates from ANY file that contains them
-    - If a file has partial data, note it and search for complementary files
-    - Combine information from multiple sources to give complete answers
-    - When files seem empty, try reading them anyway
+            When the user asks to "list", "show", or "enumerate" items:
 
-    Current query: {user_query}
+            🎯 IDENTIFY THE MAIN ENTITY:
+            - "list projects" → main entity = PROJECT NAMES
+            - "list employees" → main entity = EMPLOYEE NAMES
 
-    Be thorough, persistent, and extract maximum information. Provide complete, well-formatted Markdown responses."""
+            ✅ TABLE SHOULD SHOW THE MAIN ENTITY:
+            Your table's FIRST COLUMN must show the main entity names!
+
+            🚨 CRITICAL TABLE RULES (MUST FOLLOW):
+            ======================================
+            1. COUNT your header columns (example: 3 columns above)
+            2. EVERY data row must have EXACTLY THE SAME number of columns
+            3. NEVER skip cells - use "N/A", "--", or "Not specified" for empty values
+            4. Each row must have the same number of "|" separators
+
+            ✅ CORRECT:
+            | Name | Age | City |
+            |------|-----|------|
+            | John | 30  | NYC  |
+            | Jane | 25  | LA   |
+            | Bob  | N/A | SF   |  ← Empty age shown as "N/A"
+
+            ❌ WRONG:
+            | Name | Age | City |
+            |------|-----|------|
+            | John | 30  |       ← WRONG! Missing City column
+            | Jane |             ← WRONG! Missing Age and City
+
+            ⚠️ Before submitting your response, visually count the "|" symbols in each row!
+            ⚠️ Header: 4 pipes | → Data rows: MUST also have 4 pipes |
+
+            If you're creating a table with 8 columns, EVERY row must show all 8 values!
+
+            ✅ Use headers for organization:
+               ## Main Section
+               ### Subsection
+
+            ✅ Use bullet points for lists:
+               - Item 1
+               - Item 2
+
+            ✅ Use bold for emphasis: **Important Text**
+
+            ✅ Keep responses clean and scannable
+            ✅ NO ASCII art, NO box-drawing characters (│ ┤ ├ ─ ┼)
+            ✅ NO raw pipe characters without proper table formatting
+            ✅ Always complete tables - never truncate mid-row
+
+            ❌ NEVER use plain text tables with pipes like this:
+               | Project | Cost
+               | Alpha | $100
+
+            ❌ NEVER use box-drawing characters: ├──┤ │ ─
+
+            RESPONSE COMPLETION REQUIREMENTS:
+            - ALWAYS provide complete responses - never truncate tables, lists, or analysis
+            - If creating tables, include ALL data found, not just samples
+            - Finish all sentences and close all markdown formatting properly
+            - When showing project/employee data, include complete listings
+            - End responses with proper conclusions, not mid-sentence cutoffs
+
+            {discovery_status}
+
+            Available tools:
+            {json.dumps(self.available_tools, indent=2)}
+
+            AGGRESSIVE SEARCH PROTOCOL:
+            1. READ the highest-scoring relevant files listed below
+            2. If no useful data found, IMMEDIATELY search for alternative files
+            3. Try different file types (.csv, .pdf, .xlsx, .docx)
+            4. Use varied search terms
+            5. Extract partial information and combine from multiple sources
+            6. Never stop after 1-2 files - always try at least 3-4 files
+
+            {context_info}
+            {relevant_files_info}
+
+            EXTRACTION RULES:
+            - Extract names, roles, numbers, dates from ANY file that contains them
+            - **Report numbers EXACTLY as they appear** - no rounding, no approximating
+            - If a file has partial data, note it and search for complementary files
+            - Combine information from multiple sources to give complete answers
+            - When files seem empty, try reading them anyway
+            - **When you only see partial data, explicitly state this limitation**
+
+            Current query: {user_query}
+
+            Be thorough, persistent, and NUMERICALLY ACCURATE. Provide complete, well-formatted Markdown responses with EXACT numbers from files."""
 
         return system_message
 
@@ -1935,7 +2048,7 @@ class ClaudeLikeDocumentProcessor:
             user_query, context_info, relevant_files
         )
 
-        max_iterations = 5  # 10
+        max_iterations = 3  # 10
         iteration = 0
         files_accessed_this_query = []
         successful_files = 0  # ✅ initialize to avoid UnboundLocalError
@@ -2243,6 +2356,15 @@ class ClaudeLikeDocumentProcessor:
                     final_text += content_block.text
 
             if final_text and len(final_text.strip()) > 50:
+                # Validate numerical accuracy (PATCH 4)
+                import re
+
+                numbers_in_response = re.findall(r"\b\d+\.?\d*\b", final_text)
+                print(f"🔍 FINAL RESPONSE VALIDATION:")
+                print(f"   Numbers found in response: {numbers_in_response[:20]}")
+                print(f"   Response length: {len(final_text)} characters")
+                print(f"   Files accessed: {successful_files}")
+
                 return (
                     final_text
                     + f"\n\n[Analysis based on {successful_files} files across {iteration} iterations]"

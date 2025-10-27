@@ -17,8 +17,7 @@ load_dotenv()
 # Initialize OpenAI client
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
 llm_client = ChatOpenAI(
-    openai_api_key=OPENAI_API_KEY,
-    model=os.environ.get("OPENAI_MODEL", "gpt-4o")
+    openai_api_key=OPENAI_API_KEY, model=os.environ.get("OPENAI_MODEL", "gpt-4o")
 )
 
 # Initialize Anthropic client
@@ -26,14 +25,26 @@ ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY")
 anthropic_client = Anthropic(api_key=ANTHROPIC_API_KEY) if ANTHROPIC_API_KEY else None
 
 
-_viz_cache={}
-# ========== CORE FUNCTIONS ==========
+_viz_cache = {}
 
+
+# ========== CORE FUNCTIONS ==========
 def detect_visualization_intent(query: str) -> str:
     visualization_keywords = [
-        "visualize", "chart", "graph", "plot", "dashboard", "trends",
-        "distribution", "breakdown", "pie chart", "bar graph", "line chart",
-        "show me a report", "analytics for"
+        "visual",
+        "visualize",
+        "chart",
+        "graph",
+        "plot",
+        "dashboard",
+        "trends",
+        "distribution",
+        "breakdown",
+        "pie chart",
+        "bar graph",
+        "line chart",
+        "show me a report",
+        "analytics for",
     ]
     query_lower = query.lower()
     for keyword in visualization_keywords:
@@ -56,9 +67,11 @@ async def _discover_tools(server_url="http://0.0.0.0:8000") -> dict:
         print(f"Tool discovery error: {e}")
         return {}
 
+
 def discover_tools(server_url="http://0.0.0.0:8080") -> dict:
     """Synchronous wrapper for tool discovery."""
     return asyncio.run(_discover_tools(server_url))
+
 
 def generate_tool_descriptions(tools_dict: dict) -> str:
     if not tools_dict:
@@ -77,13 +90,16 @@ def get_image_base64(img_path):
     img_bytes = buffered.getvalue()
     return base64.b64encode(img_bytes).decode()
 
+
 def _clean_json(raw: str) -> str:
-    json_match = re.search(r'\{.*\}', raw, re.DOTALL)
+    json_match = re.search(r"\{.*\}", raw, re.DOTALL)
     return json_match.group(0).strip() if json_match else raw.strip()
 
 
 # ---------- MCP Tool Call ----------
-def call_mcp_tool(tool_name: str, operation: str, args: dict, server_url="http://0.0.0.0:8000") -> dict:
+def call_mcp_tool(
+    tool_name: str, operation: str, args: dict, server_url="http://0.0.0.0:8000"
+) -> dict:
     url = f"{server_url}/call_tool/tools/{tool_name}/invoke"
     payload = {"tool": tool_name, "operation": operation, "args": args}
     try:
@@ -92,6 +108,7 @@ def call_mcp_tool(tool_name: str, operation: str, args: dict, server_url="http:/
         return resp.json()
     except Exception as e:
         return {"sql": None, "result": f"❌ error calling MCP tool: {e}"}
+
 
 async def _invoke_tool(tool: str, sql: str, server_url="http://0.0.0.0:8000") -> any:
     # Add trailing slash to avoid 307 redirects
@@ -109,6 +126,7 @@ async def _invoke_tool(tool: str, sql: str, server_url="http://0.0.0.0:8000") ->
     except:
         return text
 
+
 def call_tool_with_sql(tool: str, sql: str, server_url="http://0.0.0.0:8080") -> any:
     return asyncio.run(_invoke_tool(tool, sql, server_url))
 
@@ -118,7 +136,9 @@ def parse_user_query(query: str, available_tools: dict) -> dict:
     if not available_tools:
         return {"error": "No tools available to query."}
 
-    tool_descriptions = "\n".join([f"- **{n}**: {d}" for n, d in available_tools.items()])
+    tool_descriptions = "\n".join(
+        [f"- **{n}**: {d}" for n, d in available_tools.items()]
+    )
     system_prompt = f"""
 You are an expert Google BigQuery SQL writer. Your sole function is to act as a deterministic translator.
 Your task is to convert a user's natural language request into a single, valid JSON object.
@@ -170,7 +190,10 @@ Now, for the user's query, generate ONLY the JSON response. """
     user_prompt = f'User query: "{query}"'
 
     try:
-        messages = [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)]
+        messages = [
+            SystemMessage(content=system_prompt),
+            HumanMessage(content=user_prompt),
+        ]
         resp = llm_client.invoke(messages)
         raw_json = _clean_json(resp.content)
         try:
@@ -182,7 +205,14 @@ Now, for the user's query, generate ONLY the JSON response. """
 
 
 # ---------- Response Generation ----------
-def generate_llm_response(operation_result: dict, action: str, tool: str, user_query: str, history=None, history_limit: int = 10) -> str:
+def generate_llm_response(
+    operation_result: dict,
+    action: str,
+    tool: str,
+    user_query: str,
+    history=None,
+    history_limit: int = 10,
+) -> str:
     messages_for_llm = []
     if history:
         for m in history[-history_limit:]:
@@ -208,7 +238,11 @@ Please respond naturally and reference prior conversation context where helpful.
 """
 
     try:
-        messages = [SystemMessage(content=system_prompt)] + messages_for_llm + [HumanMessage(content=user_prompt)]
+        messages = (
+            [SystemMessage(content=system_prompt)]
+            + messages_for_llm
+            + [HumanMessage(content=user_prompt)]
+        )
         response = llm_client.invoke(messages)
         return response.content.strip()
     except Exception as e:
@@ -230,13 +264,13 @@ Please respond naturally and reference prior conversation context where helpful.
 # ---------- Visualization ----------
 def generate_visualization(data: any, user_query: str, tool: str) -> tuple:
     if not anthropic_client:
-        return None, None # Returns a tuple of Nones if the client is not initialized
+        return None, None  # Returns a tuple of Nones if the client is not initialized
 
     context = {
         "user_query": user_query,
         "tool": tool,
         "data_type": type(data).__name__,
-        "data_sample": data[:5] if isinstance(data, list) and len(data) > 0 else data
+        "data_sample": data[:5] if isinstance(data, list) and len(data) > 0 else data,
     }
 
     system_prompt = """
@@ -273,8 +307,8 @@ def generate_visualization(data: any, user_query: str, tool: str) -> tuple:
 
     User Query: "{user_query}"
     Tool Used: {tool}
-    Data Type: {context['data_type']}
-    Data Sample: {json.dumps(context['data_sample'], indent=2)}
+    Data Type: {context["data_type"]}
+    Data Sample: {json.dumps(context["data_sample"], indent=2)}
 
     📌 Requirements:
     - Return a COMPLETE, browser-ready HTML document.
@@ -299,11 +333,15 @@ def generate_visualization(data: any, user_query: str, tool: str) -> tuple:
     except Exception as e:
         print(f"Error in LLM visualization generation: {e}")
         import traceback
+
         traceback.print_exc()
         return None
 
+
 # Updated generate_table_description function
-def generate_table_description(df: pd.DataFrame, content: dict, action: str, tool: str, user_query: str) -> str:
+def generate_table_description(
+    df: pd.DataFrame, content: dict, action: str, tool: str, user_query: str
+) -> str:
     """Generate a simple, direct confirmation message for a successful query."""
 
     # Get the number of records from the DataFrame
@@ -332,7 +370,7 @@ def generate_table_description(df: pd.DataFrame, content: dict, action: str, too
     try:
         messages = [
             SystemMessage(content=system_prompt),
-            HumanMessage(content=user_prompt)
+            HumanMessage(content=user_prompt),
         ]
         response = llm_client.invoke(messages)
         return response.content.strip()
@@ -340,21 +378,22 @@ def generate_table_description(df: pd.DataFrame, content: dict, action: str, too
         # Fallback to a simple message if the LLM call fails
         return f"Successfully retrieved {record_count} records from the database."
 
+
 def list_available_tools(available_tools: dict) -> str:
     """
     Formats the dictionary of available tools into a human-readable string.
-    
+
     Args:
         available_tools (dict): A dictionary mapping tool names to descriptions.
-        
+
     Returns:
         str: A formatted string listing the available tools, or an error message if none are found.
     """
     if not available_tools:
         return "I'm sorry, no tools are currently available. Please check the MCP server connection."
-    
+
     formatted_list = "Here are the available tools:\n"
     for name, desc in available_tools.items():
         formatted_list += f"- **{name}**: {desc}\n"
-    
+
     return formatted_list
