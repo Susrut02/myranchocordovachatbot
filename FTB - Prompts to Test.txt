@@ -1,7 +1,9 @@
 Prompts to Test:
-Projects:
+### Projects:
 
-    List the files
+    [please run this command to initiate further document awareness]
+     1. List the files
+
     List the projects
     What is the status of the Rhinestone project?  # Queries about status of projects
     Is there any project that is 100% done?
@@ -12,21 +14,25 @@ Projects:
     List the employees productivity
 
 
-Operations:
+### Operations:
 
+    List all corporations with their California Net Income and Tax Due.
+    Who paid more in estimated taxes across Q1 and Q2?
+    List all individuals with their Federal AGI, Subtractions, Additions, and CA AGI.
+    Compare Form 3522 tax with Form 568 fees for the same LLCs.
     Which LLC has the highest gross income?
     Which LLC paid the largest fee?
     Who received the highest refund in Form 540?
     Compare taxable incomes of Maria Sanchez and John A. Miller.
 
 
-Insights:
+### Insights:
 
     List the Car Data
-    can you visualize the car data with the car models which are most bought?
-    List the active Vendors?
-    can you visualize the vendors who are active?
-    can you visualize the population of Sacremento?
+    Can you visualize the car data with the car models which are most bought?
+    List the active Vendors.
+    Can you visualize the vendors who are active?
+    Can you visualize the population of Sacremento?
     Can you list the tickets?
-    List the products?
+    List the products.
     Can you visualize the products by their price?

@@ -19,149 +19,324 @@ class ProjectDocumentProcessor(ClaudeLikeDocumentProcessor):
     def __init__(self, http_server_url, claude_client):
         super().__init__(http_server_url, claude_client)
         self.project_folder_id = "1_RuIezT1KN8miQ_3_167rkCXP9ZoZq35"
+        self._discovery_cache = {
+            "initialized": False,
+            "total_files": 0,
+            "files": [],
+            "last_refresh": None,
+            "by_name": {},
+            "subfolders_count": 0,
+        }
 
     def _search_files(self, args):
-        """Search with STRICT folder scoping"""
+        """Search with RECURSIVE folder scoping (includes subfolders)"""
         query = args.get("query", "")
         max_results = args.get("max_results", 20)
+        apply_filter = args.get("apply_category_filter", False)  # Default: no filter
 
-        # Use the appropriate folder_id for this processor
-        # For ProjectDocumentProcessor: self.project_folder_id
-        folder_id = self.project_folder_id
-
-        print(f"  🔍 Searching in folder {folder_id}: '{query}'")
+        print(f"  🔍 Searching: '{query}' (filter: {'ON' if apply_filter else 'OFF'})")
 
         try:
-            # METHOD 1: List folder contents directly (MOST RELIABLE)
-            print("  📂 Trying folder listing method...")
-            response = requests.post(
-                f"{self.http_server_url}/call_tool",
-                json={
-                    "name": "list_folder_contents",
-                    "arguments": {"folder_id": folder_id, "max_results": 1000},
-                },
-                timeout=10,
+            # Use discovery cache for consistency
+            cache = self.ensure_discovery()
+
+            if not cache:
+                print("  ❌ Discovery failed")
+                return {"success": False, "files": [], "total_found": 0}
+
+            all_files = cache["files"]
+            print(
+                f"  📂 Working with {len(all_files)} cached files from {cache['subfolders_count'] + 1} folders"
             )
 
-            if response.status_code == 200:
-                result = response.json()
-                if result.get("success"):
-                    all_files = result.get("data", [])
-                    print(f"  📂 Folder listing: {len(all_files)} files")
-
-                    # Filter by query
-                    if query:
-                        query_lower = query.lower()
-                        filtered_files = [
-                            f
-                            for f in all_files
-                            if query_lower in f.get("name", "").lower()
-                        ]
-                    else:
-                        filtered_files = all_files
-
-                    # Apply category filter (project-specific or tax-specific)
-                    category_files = self._apply_category_filter(filtered_files)
-
-                    # CRITICAL: Verify files are actually in the target folder
-                    verified_files = []
-                    for f in category_files:
-                        parents = f.get("parents", [])
-                        if folder_id in parents:
-                            verified_files.append(f)
-                        else:
-                            print(
-                                f"  🚫 REJECTED: '{f.get('name')}' (parents: {parents})"
-                            )
-
-                    category_files = verified_files
-                    print(f"  ✅ Parent-verified: {len(category_files)} files")
-
-                    print(f"  ✓ Filtered to {len(category_files)} relevant files")
-
-                    return {
-                        "success": True,
-                        "files": [
-                            {
-                                "id": f["id"],
-                                "name": f["name"],
-                                "type": f.get("mimeType", "unknown"),
-                                "size": f.get("size", "unknown"),
-                                "modified": f.get("modifiedTime", "unknown"),
-                            }
-                            for f in category_files[:max_results]
-                        ],
-                        "total_found": len(category_files),
-                        "search_method": "folder_listing",
-                    }
-
-            # METHOD 2: Fallback to search with folder_id
-            print("  🔍 Falling back to search method...")
-            response = requests.post(
-                f"{self.http_server_url}/call_tool",
-                json={
-                    "name": "search_gdrive_files",
-                    "arguments": {
-                        "query": query,
-                        "max_results": max_results,
-                        "folder_id": folder_id,  # CRITICAL: Pass folder_id
-                    },
-                },
-                timeout=10,
-            )
-
-            if response.status_code == 200:
-                result = response.json()
-                if result.get("success"):
-                    files = result.get("data", [])
-                    category_files = self._apply_category_filter(files)
-                    # CRITICAL: Verify files are actually in the target folder
-                    verified_files = []
-                    for f in category_files:
-                        parents = f.get("parents", [])
-                        if folder_id in parents:
-                            verified_files.append(f)
-                        else:
-                            print(
-                                f"  🚫 REJECTED: '{f.get('name')}' (parents: {parents})"
-                            )
-
-                    category_files = verified_files
-                    print(f"  ✅ Parent-verified: {len(category_files)} files")
-
-                    print(f"  ✓ Search found {len(category_files)} files")
-
-                    return {
-                        "success": True,
-                        "files": [
-                            {
-                                "id": f["id"],
-                                "name": f["name"],
-                                "type": f.get("mimeType", "unknown"),
-                                "size": f.get("size", "unknown"),
-                                "modified": f.get("modifiedTime", "unknown"),
-                            }
-                            for f in category_files
-                        ],
-                        "total_found": len(category_files),
-                        "search_method": "search_with_folder_id",
-                    }
-                else:
-                    print(f"  ⚠️ Search failed: {result.get('error')}")
+            # Filter by query if provided
+            if query and query.strip():
+                query_lower = query.lower()
+                filtered_files = [
+                    f for f in all_files if query_lower in f.get("name", "").lower()
+                ]
+                print(
+                    f"  🔍 Query filter: {len(all_files)} → {len(filtered_files)} files"
+                )
             else:
-                print(f"  ⚠️ HTTP {response.status_code}")
+                filtered_files = all_files
 
-            return {"success": False, "files": [], "total_found": 0}
+            # Apply category filter only if explicitly requested
+            if apply_filter:
+                category_files = self._apply_category_filter(filtered_files)
+                print(
+                    f"  🏷️ Category filter: {len(filtered_files)} → {len(category_files)} files"
+                )
+            else:
+                category_files = filtered_files
+                print(f"  ✓ No category filter applied")
 
-        except requests.Timeout:
-            print("  ⏱️ Search timed out")
-            return {"success": False, "files": [], "total_found": 0}
+            print(f"  ✅ Final result: {len(category_files)} files")
+
+            return {
+                "success": True,
+                "files": [
+                    {
+                        "id": f["id"],
+                        "name": f["name"],
+                        "type": f.get("mimeType", "unknown"),
+                        "size": f.get("size", "unknown"),
+                        "modified": f.get("modifiedTime", "unknown"),
+                    }
+                    for f in category_files[:max_results]
+                ],
+                "total_found": len(category_files),
+                "search_method": "cached_recursive_discovery",
+            }
+
         except Exception as e:
             print(f"  ❌ Search error: {e}")
             import traceback
 
             traceback.print_exc()
             return {"success": False, "files": [], "total_found": 0}
+
+    def _get_all_subfolders(self, parent_folder_id, max_retries=2):
+        """
+        Recursively get all subfolder IDs under a parent folder.
+
+        Args:
+            parent_folder_id: The ID of the parent folder
+            max_retries: Number of times to retry on timeout
+
+        Returns:
+            list: List of all subfolder IDs (recursive)
+        """
+        subfolders = []
+
+        for attempt in range(max_retries):
+            try:
+                print(
+                    f"     → Attempt {attempt + 1}/{max_retries} to discover subfolders in {parent_folder_id}"
+                )
+
+                response = requests.post(
+                    f"{self.http_server_url}/call_tool",
+                    json={
+                        "name": "list_folder_contents",
+                        "arguments": {
+                            "folder_id": parent_folder_id,
+                            "max_results": 1000,
+                        },
+                    },
+                    timeout=30,  # Increased timeout
+                )
+
+                if response.status_code == 200:
+                    result = response.json()
+                    if result.get("success"):
+                        items = result.get("data", [])
+
+                        # Find folders
+                        folders = [
+                            item
+                            for item in items
+                            if item.get("mimeType")
+                            == "application/vnd.google-apps.folder"
+                        ]
+
+                        print(f"     ✅ Found {len(folders)} subfolders")
+
+                        # Add folder IDs and recursively search them
+                        for folder in folders:
+                            folder_id = folder["id"]
+                            folder_name = folder.get("name", "Unknown")
+                            print(
+                                f"        ↳ Subfolder: {folder_name} (ID: {folder_id})"
+                            )
+                            subfolders.append(folder_id)
+
+                            # Recursively get subfolders of subfolders
+                            sub_subfolders = self._get_all_subfolders(
+                                folder_id, max_retries=max_retries
+                            )
+                            subfolders.extend(sub_subfolders)
+
+                        # Success - break retry loop
+                        break
+                    else:
+                        print(
+                            f"     ⚠️ API returned success=False: {result.get('error', 'Unknown error')}"
+                        )
+                else:
+                    print(f"     ⚠️ HTTP {response.status_code}: {response.text[:200]}")
+
+            except requests.Timeout:
+                print(f"     ⏱️ Timeout on attempt {attempt + 1}/{max_retries}")
+                if attempt < max_retries - 1:
+                    print(f"     🔄 Retrying...")
+                    import time
+
+                    time.sleep(2)  # Wait 2 seconds before retry
+                else:
+                    print(f"     ❌ All retry attempts exhausted")
+            except Exception as e:
+                print(f"     ❌ Error on attempt {attempt + 1}: {e}")
+                if attempt < max_retries - 1:
+                    import time
+
+                    time.sleep(2)
+                else:
+                    import traceback
+
+                    traceback.print_exc()
+
+        return subfolders
+
+    def ensure_discovery(self, force_refresh=False):
+        """
+        Ensure files are discovered and cached (INCLUDING SUBFOLDERS).
+        This is the KEY method that solves the inconsistency problem.
+
+        Args:
+            force_refresh: If True, re-scan even if cache exists
+
+        Returns:
+            dict: Discovery cache with all files
+        """
+        import time
+
+        # Return cache if already initialized and not forcing refresh
+        if self._discovery_cache["initialized"] and not force_refresh:
+            print(
+                f"✅ Using cached discovery: {self._discovery_cache['total_files']} files from {self._discovery_cache['subfolders_count'] + 1} folders"
+            )
+            return self._discovery_cache
+
+        print(
+            f"🔍 Running folder discovery for {self.project_folder_id} (including subfolders)..."
+        )
+
+        try:
+            # Step 1: Get all subfolders recursively
+            subfolders = self._get_all_subfolders(self.project_folder_id)
+            all_folder_ids = [self.project_folder_id] + subfolders
+            print(
+                f"  📂 Total folders to scan: {len(all_folder_ids)} (1 root + {len(subfolders)} subfolders)"
+            )
+
+            # Step 2: Collect files from ALL folders
+            all_files = []
+            for i, current_folder_id in enumerate(all_folder_ids, 1):
+                print(
+                    f"  📂 [{i}/{len(all_folder_ids)}] Scanning folder: {current_folder_id}"
+                )
+
+                response = requests.post(
+                    f"{self.http_server_url}/call_tool",
+                    json={
+                        "name": "list_folder_contents",
+                        "arguments": {
+                            "folder_id": current_folder_id,
+                            "max_results": 1000,
+                        },
+                    },
+                    timeout=30,
+                )
+
+                if response.status_code == 200:
+                    result = response.json()
+                    if result.get("success"):
+                        items = result.get("data", [])
+                        # Only keep files, not folders
+                        files = [
+                            f
+                            for f in items
+                            if f.get("mimeType") != "application/vnd.google-apps.folder"
+                        ]
+                        all_files.extend(files)
+                        print(f"     → Found {len(files)} files")
+                else:
+                    print(f"     ⚠️ HTTP {response.status_code}")
+
+            print(
+                f"  📊 Total files collected (before deduplication): {len(all_files)}"
+            )
+
+            # Step 3: Remove duplicates (same file might appear multiple times)
+            seen_ids = set()
+            unique_files = []
+            for f in all_files:
+                if f["id"] not in seen_ids:
+                    seen_ids.add(f["id"])
+                    unique_files.append(f)
+
+            print(f"  📊 Unique files after deduplication: {len(unique_files)}")
+
+            # Build lookup dictionary for fast access by name
+            by_name = {f["name"]: f for f in unique_files}
+
+            # Update cache
+            self._discovery_cache = {
+                "initialized": True,
+                "total_files": len(unique_files),
+                "files": unique_files,
+                "last_refresh": time.time(),
+                "by_name": by_name,
+                "subfolders_count": len(subfolders),
+            }
+
+            print(
+                f"✅ Discovery complete: {len(unique_files)} files across {len(all_folder_ids)} folders"
+            )
+            print(f"   Sample files: {[f['name'] for f in unique_files[:3]]}")
+
+            return self._discovery_cache
+
+        except Exception as e:
+            print(f"❌ Discovery error: {e}")
+            import traceback
+
+            traceback.print_exc()
+            return None
+
+    def list_all_files(self, force_refresh=False):
+        """
+        Get all files in the folder (including subfolders) without filtering.
+        This is the RELIABLE way to list projects.
+
+        Args:
+            force_refresh: If True, re-scan the folder
+
+        Returns:
+            list: All files across all folders
+        """
+        cache = self.ensure_discovery(force_refresh)
+        return cache["files"] if cache else []
+
+    def get_file_count(self, force_refresh=False):
+        """
+        Get accurate file count across all folders.
+
+        Args:
+            force_refresh: If True, re-scan the folder
+
+        Returns:
+            int: Total number of files
+        """
+        cache = self.ensure_discovery(force_refresh)
+        return cache["total_files"] if cache else 0
+
+    def get_discovery_info(self):
+        """
+        Get information about the discovery cache.
+        Useful for debugging.
+
+        Returns:
+            dict: Discovery cache info
+        """
+        return {
+            "initialized": self._discovery_cache["initialized"],
+            "total_files": self._discovery_cache["total_files"],
+            "subfolders_count": self._discovery_cache["subfolders_count"],
+            "last_refresh": self._discovery_cache["last_refresh"],
+            "has_cache": self._discovery_cache["initialized"],
+        }
 
     def _apply_category_filter(self, files):
         """Filter for project-related files"""

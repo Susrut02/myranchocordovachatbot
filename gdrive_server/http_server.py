@@ -162,7 +162,7 @@ async def call_tool(request: ToolRequest):
                 media_type="application/json; charset=utf-8",
             )
 
-        # NEW: Handle list_folder_contents
+        # NEW: Handle list_folder_contents - return EVERYTHING (files AND folders)
         elif tool_name == "list_folder_contents":
             folder_id = arguments.get("folder_id")
             max_results = arguments.get("max_results", 1000)
@@ -173,10 +173,14 @@ async def call_tool(request: ToolRequest):
                     media_type="application/json; charset=utf-8",
                 )
 
-            files = gdrive_server.list_files_in_folder(folder_id, max_results)
+            # Call the CORRECT method that returns everything
+            items = gdrive_server.list_folder_contents(folder_id, max_results)
+
+            # Convert to JSON-safe format
+            safe_items = make_json_safe(items)
 
             return JSONResponse(
-                content={"success": True, "data": files},
+                content={"success": True, "data": safe_items},
                 media_type="application/json; charset=utf-8",
             )
 

@@ -98,7 +98,9 @@ footer small{color:#6c757d;letter-spacing:.4px}
     width: 220px;
     height: 180px;
     display: flex;
+    text-align: center;
     align-items: center;
+    flex-direction: column;
     justify-content: center;
     text-decoration: none !important;
     transition: border .05s, box-shadow .18s;
@@ -118,6 +120,14 @@ footer small{color:#6c757d;letter-spacing:.4px}
     text-align: center;
     line-height: 1.4;
 }
+
+.agent-icon{
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  margin-bottom: .75rem;
+}
+
 </style>
 
 </head>
@@ -191,23 +201,45 @@ footer small{color:#6c757d;letter-spacing:.4px}
         ] %}
 
         <div class="agent-grid">
-            <!-- ROW 1 -->
-            <div class="agent-row">
-                {% for agent in agents[:4] %}
-                <a href="{% if agent.route in ['qa_projects','qa_operations'] %}{{ url_for(agent.route, cat=category, dept=dept, dept_display=dept_display) }}{% else %}{{ url_for(agent.route) }}{% endif %}" class="agent-tile">
-                    <h5 class="agent-name">{{ agent.name | safe }}</h5>
-                </a>
-                {% endfor %}
-            </div>
+          <!-- ROW 1 -->
+          <div class="agent-row">
+            {% set row1 = [
+                {"name":"Enterprise Q&A:<br>PMO Agent",         "route":"qa_projects",     "icon":"pmo.png"},
+                {"name":"Enterprise Q&A:<br>Operational Agent", "route":"qa_operations",   "icon":"operations.png"},
+                {"name":"Refund & Filing<br>Assistant",         "route":"oops",            "icon":"refund.png"},
+                {"name":"Notice Explainer &<br>Resolution Agent","route":"oops",           "icon":"notice.png"}
+            ] %}
+            {% for ag in row1 %}
+              <a href="{% if ag.route in ['qa_projects','qa_operations'] %}
+                         {{ url_for(ag.route, cat=category, dept=dept, dept_display=dept_display) }}
+                       {% else %}
+                         {{ url_for(ag.route) }}
+                       {% endif %}" class="agent-tile">
+                <img src="{{ url_for('static', filename='icons/'~ag.icon) }}" alt="" class="agent-icon">
+                <h5 class="agent-name">{{ ag.name | safe }}</h5>
+              </a>
+            {% endfor %}
+          </div>
 
-            <!-- ROW 2 -->
-            <div class="agent-row">
-                {% for agent in agents[4:] %}
-                <a href="{% if agent.route in ['qa_projects','qa_operations'] %}{{ url_for(agent.route, cat=category, dept=dept, dept_display=dept_display) }}{% else %}{{ url_for(agent.route) }}{% endif %}" class="agent-tile">
-                    <h5 class="agent-name">{{ agent.name | safe }}</h5>
-                </a>
-                {% endfor %}
-            </div>
+          <!-- ROW 2 -->
+          <div class="agent-row">
+            {% set row2 = [
+                {"name":"Payment Plan &<br>Collections Agent",        "route":"oops", "icon":"payment_plan.png"},
+                {"name":"Identity Verification &<br>Fraud Triage Agent","route":"oops","icon":"identity.png"},
+                {"name":"Correspondence Intake,<br>Summarization & Routing","route":"oops","icon":"correspondence.png"},
+                {"name":"Case Dossier &<br>Audit Prep Agent",          "route":"oops", "icon":"audit.png"}
+            ] %}
+            {% for ag in row2 %}
+              <a href="{% if ag.route in ['qa_projects','qa_operations'] %}
+                         {{ url_for(ag.route, cat=category, dept=dept, dept_display=dept_display) }}
+                       {% else %}
+                         {{ url_for(ag.route) }}
+                       {% endif %}" class="agent-tile">
+                <img src="{{ url_for('static', filename='icons/'~ag.icon) }}" alt="" class="agent-icon">
+                <h5 class="agent-name">{{ ag.name | safe }}</h5>
+              </a>
+            {% endfor %}
+          </div>
         </div>
     </div>
 </div>
