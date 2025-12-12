@@ -1,349 +1,446 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FTB - Voice Agent</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">    
-</head>
-<body class="bg-white">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>FTB - Voice Agent</title>
+        <link
+            href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css"
+            rel="stylesheet"
+        />
+        <link
+            rel="stylesheet"
+            href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css"
+        />
+        <link
+            rel="stylesheet"
+            href="{{ url_for('static', filename='style.css') }}"
+        />
+        <link
+            rel="stylesheet"
+            href="{{ url_for('static', filename='mobile.css') }}"
+        />
+    </head>
+    <body class="bg-white">
+        <!-- Navbar with white background for logo -->
+        <nav
+            class="navbar navbar-light bg-white shadow-sm sticky-top"
+            style="height: 85px"
+        >
+            <div class="container-fluid h-100 align-items-center">
+                <!-- logo only -->
+                <div class="d-flex align-items-center">
+                    <a href="{{ url_for('login') }}">
+                        <img
+                            src="{{ url_for('static', filename='llm.png') }}"
+                            alt="Logo"
+                            style="height: 55px"
+                        />
+                    </a>
+                </div>
 
-<!-- Navbar with white background for logo -->
-<nav class="navbar navbar-light bg-white shadow-sm sticky-top" style="height:85px">
-    <div class="container-fluid h-100 align-items-center">
+                <!-- Admin badge + dropdown -->
+                <div class="position-relative">
+                    <div class="user-badge" onclick="toggleLogout()">
+                        <div class="user-letter">A</div>
+                        <span class="text-dark fw-500">Admin</span>
+                        <i class="fa fa-chevron-down small text-muted"></i>
+                    </div>
+                    <div class="logout-popover" id="logoutBox">
+                        <a href="{{ url_for('logout') }}">
+                            <i class="fa fa-door-open"></i><span>Logout</span>
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </nav>
 
-        <!-- logo only -->
-        <div class="d-flex align-items-center">
-            <a href="{{ url_for('login') }}">
-                <img src="{{ url_for('static', filename='llm.png') }}" alt="Logo" style="height:55px">
-            </a>
+        <!-- Breadcrumb below navbar -->
+        <div
+            class="container-fluid"
+            style="background-color: #f8f9fa; padding: 12px 0"
+        >
+            <div style="margin-left: 25px">
+                <a
+                    href="{{ url_for('dashboard', category=request.args.get('cat','public_services')) }}"
+                    style="color: #000; text-decoration: none; font-weight: 400"
+                    >Dashboard</a
+                >
+
+                {% set dept_key = request.args.get('dept') %} {% set dept_label
+                = request.args.get('dept_display') %} {% if dept_key and
+                dept_label %}
+                <span style="color: #6c757d"> | </span>
+                <a
+                    href="{{ url_for('modules', dept=dept_key, cat=request.args.get('cat','public_services')) }}"
+                    style="color: #000; text-decoration: none; font-weight: 400"
+                    >{{ dept_label }}</a
+                >
+                {% endif %}
+
+                <span style="color: #6c757d"> | </span>
+                <span style="font-weight: 600">Voice Agent</span>
+            </div>
         </div>
 
-        <!-- Admin badge + dropdown -->
-        <div class="position-relative">
-          <div class="user-badge" onclick="toggleLogout()">
-            <div class="user-letter">A</div>
-            <span class="text-dark fw-500">Admin</span>
-            <i class="fa fa-chevron-down small text-muted"></i>
-          </div>
-          <div class="logout-popover" id="logoutBox">
-            <a href="{{ url_for('logout') }}">
-              <i class="fa fa-door-open"></i><span>Logout</span>
-            </a>
-          </div>
+        <!-- Page Content -->
+        <!-- ============  NEW PAGE CONTENT  ============ -->
+        <div class="container py-5">
+            <h2
+                class="text-center mb-5"
+                style="
+                    font-size: 2.3rem;
+                    font-weight: 700;
+                    letter-spacing: -0.5px;
+                "
+            >
+                Franchise Tax Board – Voice Agent for Live Conversation
+            </h2>
+
+            <!-- 1.  Icon + Phone + Button  (single slim card) -->
+            <div class="icon-card mx-auto">
+                <img
+                    src="{{ url_for('static', filename='icons/va_page.png') }}"
+                    alt="AI Agent"
+                    class="va-img"
+                />
+                <div class="phone-label">(517) 409-1412</div>
+                <a href="tel:+15174091412" class="btn btn-call">
+                    <i class="fas fa-phone me-2"></i>Call Now
+                </a>
+            </div>
+
+            <!-- 2.  Three feature cards  -->
+            <div class="row g-4 mt-5">
+                <div class="col-md-4">
+                    <div class="feature-box">
+                        <div class="feature-icon">
+                            <i class="fas fa-clock"></i>
+                        </div>
+                        <h6>24/7 Availability</h6>
+                        <p class="text-muted small">Always ready to assist</p>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="feature-box">
+                        <div class="feature-icon">
+                            <i class="fas fa-brain"></i>
+                        </div>
+                        <h6>AI-Powered</h6>
+                        <p class="text-muted small">Intelligent responses</p>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="feature-box">
+                        <div class="feature-icon">
+                            <i class="fas fa-shield-alt"></i>
+                        </div>
+                        <h6>Secure</h6>
+                        <p class="text-muted small">Protected conversations</p>
+                    </div>
+                </div>
+            </div>
         </div>
 
-    </div>
-</nav>
+        <style>
+            .icon-card {
+                width: -moz-fit-content;
+                width: -webkit-fit-content;
+                width: fit-content; /* shrink to content */
+                margin: 0 auto 50px; /* centred block */
+                text-align: center;
+                background: #fff;
+                border: 2px solid #e1e5e9; /* the box stroke */
+                border-radius: 5px;
+                padding: 25px 30px 20px;
+                box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+            }
 
-<!-- Breadcrumb below navbar -->
-<div class="container-fluid" style="background-color: #f8f9fa; padding: 12px 0;">
-  <div style="margin-left: 25px;">
-    <a href="{{ url_for('dashboard', category=request.args.get('cat','public_services')) }}"
-       style="color: #000; text-decoration: none; font-weight: 400;">Dashboard</a>
+            .row.g-4 {
+                max-width: 700px; /* tweak to taste */
+                margin-left: auto;
+                margin-right: auto;
+            }
 
-    {% set dept_key   = request.args.get('dept') %}
-    {% set dept_label = request.args.get('dept_display') %}
-    {% if dept_key and dept_label %}
-      <span style="color: #6c757d;"> | </span>
-      <a href="{{ url_for('modules', dept=dept_key, cat=request.args.get('cat','public_services')) }}"
-         style="color: #000; text-decoration: none; font-weight: 400;">{{ dept_label }}</a>
-    {% endif %}
+            .va-img {
+                /* the va_page picture */
+                width: 180px;
+                height: auto;
+                border-radius: 12px;
+            }
 
-    <span style="color: #6c757d;"> | </span>
-    <span style="font-weight: 600;">Voice Agent</span>
-  </div>
-</div>
+            .phone-label {
+                font-size: 1rem;
+                font-weight: 600;
+                margin: 12px 0 15px;
+                letter-spacing: 1px;
+            }
 
-<!-- Page Content -->
-<!-- ============  NEW PAGE CONTENT  ============ -->
-<div class="container py-5">
-  <h2 class="text-center mb-5" style="font-size:2.3rem; font-weight:700; letter-spacing:-.5px;">
-    Franchise Tax Board – Voice Agent for Live Conversation
-  </h2>
+            /* ---------- navbar user badge ---------- */
+            .user-badge {
+                display: inline-flex;
+                align-items: center;
+                gap: 0.45rem;
+                cursor: pointer;
+                user-select: none;
+                margin-right: 30px;
+            }
+            .user-letter {
+                width: 32px;
+                height: 32px;
+                background: #e7f5fd;
+                color: #3b6fbb;
+                border-radius: 6px;
+                display: grid;
+                place-content: center;
+                font-weight: 600;
+                border-color: black;
+            }
+            .user-badge i {
+                transition: transform 0.2s;
+            }
+            .user-badge.show i {
+                transform: rotate(180deg);
+            }
 
-  <!-- 1.  Icon + Phone + Button  (single slim card) -->
-  <div class="icon-card mx-auto">
-    <img src="{{ url_for('static', filename='icons/va_page.png') }}" alt="AI Agent" class="va-img">
-    <div class="phone-label">(517) 409-1412</div>
-    <a href="tel:+15174091412" class="btn btn-call">
-      <i class="fas fa-phone me-2"></i>Call Now
-    </a>
-  </div>
+            /* ---------- dropdown ---------- */
+            .logout-popover {
+                position: absolute;
+                top: 105%;
+                right: 0;
+                background: #fff;
+                border: 1px solid #dee2e6;
+                border-radius: 8px;
+                box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+                padding: 0.5rem 0.8rem;
+                min-width: 140px;
+                display: none;
+                z-index: 1055;
+            }
+            .logout-popover a {
+                color: #dc3545;
+                text-decoration: none;
+                display: flex;
+                align-items: center;
+                gap: 0.5rem;
+            }
 
-  <!-- 2.  Three feature cards  -->
-  <div class="row g-4 mt-5">
-    <div class="col-md-4">
-      <div class="feature-box">
-        <div class="feature-icon"><i class="fas fa-clock"></i></div>
-        <h6>24/7 Availability</h6>
-        <p class="text-muted small">Always ready to assist</p>
-      </div>
-    </div>
-    <div class="col-md-4">
-      <div class="feature-box">
-        <div class="feature-icon"><i class="fas fa-brain"></i></div>
-        <h6>AI-Powered</h6>
-        <p class="text-muted small">Intelligent responses</p>
-      </div>
-    </div>
-    <div class="col-md-4">
-      <div class="feature-box">
-        <div class="feature-icon"><i class="fas fa-shield-alt"></i></div>
-        <h6>Secure</h6>
-        <p class="text-muted small">Protected conversations</p>
-      </div>
-    </div>
-  </div>
-</div>
+            /* ---------- page title ---------- */
+            .page-title {
+                font-size: 2.3rem;
+                font-weight: 700;
+                letter-spacing: -0.5px;
+                margin-bottom: 4rem;
+            }
+            .page-sub {
+                font-size: 1.1rem;
+                font-weight: 600;
+                color: #6c757d;
+                margin-bottom: 3rem;
+            }
 
-<style>
+            /* ---------- "< Back" link ---------- */
+            .back-link {
+                position: absolute;
+                top: 100%; /* sits right under the logo */
+                left: 0;
+                font-size: 0.9rem;
+                color: #000 !important;
+                text-decoration: none;
+                margin-top: 4px;
+                margin-left: 25px;
+            }
+            .back-link:hover {
+                color: #3b6fbb !important;
+            }
 
-.icon-card{
-  width:-moz-fit-content;
-  width:-webkit-fit-content;
-  width:fit-content;          /* shrink to content */
-  margin:0 auto 50px;         /* centred block */
-  text-align:center;
-  background:#fff;
-  border:2px solid #e1e5e9;   /* the box stroke */
-  border-radius:5px;
-  padding:25px 30px 20px;
-  box-shadow:0 4px 14px rgba(0,0,0,.08);
-}
+            /* Updated Headset Icon */
+            .headset-icon-container {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                width: 80px;
+                height: 80px;
+                background: linear-gradient(90deg, #2563eb 0%, #6d28d9 100%);
+                border-radius: 50%;
+                box-shadow: 0 4px 15px rgba(102, 126, 234, 0.3);
+                flex-shrink: 0;
+            }
 
-.row.g-4 {
-  max-width: 700px;        /* tweak to taste */
-  margin-left: auto;
-  margin-right: auto;
-}
+            .headset-icon-container .fa-headset {
+                font-size: 2.2rem;
+                color: white;
+            }
 
+            /* Phone Number Tile */
+            .phone-number-tile {
+                background: #fff;
+                border: 2px solid #dce1e5 !important; /* Lighter border */
+                border-radius: 20px;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                margin: 20px; /* Increased margin for spacing */
+                height: 120px;
+                width: 300px;
+                box-shadow: none;
+                transition:
+                    border 0.05s,
+                    box-shadow 0.18s;
+                padding: 5px;
+            }
 
-.va-img{               /* the va_page picture */
-  width:180px;
-  height:auto;
-  border-radius:12px;
-}
+            .phone-number-tile:hover {
+                border: 2px solid #c0e6d0 !important; /* Thicker border, same light color */
+                box-shadow:
+                    0 0 20px 10px rgba(23, 201, 100, 0.8),
+                    /* Increased outward light glow */ 0 0 30px 15px
+                        rgba(23, 201, 100, 0.6),
+                    /* Additional glow layer */ 0 4px 12px rgba(0, 0, 0, 0.1); /* Subtle depth shadow */
+                transition:
+                    border 0.05s,
+                    box-shadow 0.18s;
+            }
 
-.phone-label{
-  font-size:1rem;
-  font-weight:600;
-  margin:12px 0 15px;
-  letter-spacing:1px;
-}
+            /* Phone Number */
+            .phone-number {
+                font-size: 2rem;
+                font-weight: 700;
+                color: #333;
+                letter-spacing: 1px;
+            }
 
-/* ---------- navbar user badge ---------- */
-.user-badge{display:inline-flex;align-items:center;gap:.45rem;cursor:pointer;user-select:none;margin-right:30px}
-.user-letter{width:32px;height:32px;background:#e7f5fd;color:#3b6fbb;border-radius:6px;display:grid;place-content:center;font-weight:600;border-color:black;}
-.user-badge i{transition:transform .2s}
-.user-badge.show i{transform:rotate(180deg)}
+            /* AI Agent Image */
+            .ai-agent-container {
+                display: flex;
+                justify-content: center;
+                align-items: center;
+                margin: 40px 0;
+            }
 
-/* ---------- dropdown ---------- */
-.logout-popover{position:absolute;top:105%;right:0;background:#fff;border:1px solid #dee2e6;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.12);padding:.5rem .8rem;min-width:140px;display:none;z-index:1055}
-.logout-popover a{color:#dc3545;text-decoration:none;display:flex;align-items:center;gap:.5rem}
+            .ai-agent-image {
+                width: 300px;
+                height: auto;
+                max-width: 100%;
+                border-radius: 15px;
+                box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
+            }
 
-/* ---------- page title ---------- */
-.page-title{font-size:2.3rem;font-weight:700;letter-spacing:-.5px;margin-bottom:4rem}
-.page-sub{font-size:1.1rem;font-weight:600;color:#6c757d;margin-bottom:3rem}
+            /* Call Button */
+            .btn-call {
+                background: linear-gradient(90deg, #2563eb 0%, #6d28d9 100%);
+                color: #fff;
+                border: none;
+                padding: 10px 28px;
+                border-radius: 50px;
+                font-weight: 600;
+                transition: all 0.25s;
+            }
 
-/* ---------- "< Back" link ---------- */
-.back-link {
-    position: absolute;
-    top: 100%;                   /* sits right under the logo */
-    left: 0;
-    font-size: 0.9rem;
-    color: #000 !important;
-    text-decoration: none;
-    margin-top: 4px;
-    margin-left: 25px;
-}
-.back-link:hover { color: #3b6fbb !important; }
+            .btn-call:hover {
+                transform: translateY(-2px);
+                box-shadow: 0 6px 20px rgba(102, 126, 234, 0.45);
+                color: #fff;
+            }
 
-/* Updated Headset Icon */
-.headset-icon-container {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 80px;
-    height: 80px;
-    background: linear-gradient(90deg, #2563eb 0%, #6d28d9 100%);
-    border-radius: 50%;
-    box-shadow: 0 4px 15px rgba(102, 126, 234, 0.3);
-    flex-shrink: 0;
-}
+            /* Feature Icons */
+            .feature-icon {
+                width: 60px;
+                height: 60px;
+                margin: 0 auto 15px;
+                background: linear-gradient(90deg, #2563eb 0%, #6d28d9 100%);
+                color: #fff;
+                border-radius: 50%;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 1.5rem;
+            }
 
-.headset-icon-container .fa-headset {
-    font-size: 2.2rem;
-    color: white;
-}
+            .feature-box {
+                background: #fff;
+                border: 1px solid #e1e5e9;
+                border-radius: 16px;
+                padding: 25px 15px;
+                text-align: center;
+                height: 100%;
+                transition:
+                    transform 0.25s,
+                    box-shadow 0.25s;
+            }
 
-/* Phone Number Tile */
-.phone-number-tile {
-    background: #fff;
-    border: 2px solid #dce1e5 !important; /* Lighter border */
-    border-radius: 20px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    margin: 20px; /* Increased margin for spacing */
-    height: 120px;
-    width: 300px;
-    box-shadow: none;
-    transition: border 0.05s, box-shadow 0.18s;
-    padding: 5px;
-}
+            .feature-box:hover {
+                transform: translateY(-4px);
+                box-shadow: 0 8px 22px rgba(0, 0, 0, 0.1);
+            }
 
-.phone-number-tile:hover{
-    border: 2px solid #c0e6d0 !important; /* Thicker border, same light color */
-    box-shadow:
-        0 0 20px 10px rgba(23, 201, 100, 0.8), /* Increased outward light glow */
-        0 0 30px 15px rgba(23, 201, 100, 0.6), /* Additional glow layer */
-        0 4px 12px rgba(0, 0, 0, 0.1);       /* Subtle depth shadow */
-    transition: border 0.05s, box-shadow 0.18s;
-}
+            /* Responsive Design */
+            @media (max-width: 1200px) {
+                .page-container {
+                    width: 95% !important;
+                    padding: 40px 30px !important;
+                }
+            }
 
-/* Phone Number */
-.phone-number {
-    font-size: 2rem;
-    font-weight: 700;
-    color: #333;
-    letter-spacing: 1px;
-}
+            @media (max-width: 768px) {
+                .page-container {
+                    width: 95% !important;
+                    padding: 30px 20px !important;
+                }
 
-/* AI Agent Image */
-.ai-agent-container {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    margin: 40px 0;
-}
+                .phone-number {
+                    font-size: 2rem;
+                }
 
-.ai-agent-image {
-    width: 300px;
-    height: auto;
-    max-width: 100%;
-    border-radius: 15px;
-    box-shadow: 0 10px 30px rgba(0,0,0,0.15);
-}
+                .ai-agent-image {
+                    width: 250px;
+                }
 
-/* Call Button */
-.btn-call {
-  background: linear-gradient(90deg, #2563eb 0%, #6d28d9 100%);
-  color:#fff;
-  border:none;
-  padding:10px 28px;
-  border-radius:50px;
-  font-weight:600;
-  transition:all .25s;
-}
+                .btn-call {
+                    padding: 12px 30px;
+                    font-size: 1rem;
+                }
 
+                .headset-icon-container {
+                    width: 70px;
+                    height: 70px;
+                }
 
-.btn-call:hover{
-  transform:translateY(-2px);
-  box-shadow:0 6px 20px rgba(102,126,234,.45);
-  color:#fff;
-}
+                .headset-icon-container .fa-headset {
+                    font-size: 1.8rem;
+                }
 
+                .phone-number-tile {
+                    padding: 15px 20px;
+                }
 
-/* Feature Icons */
-.feature-icon{
-  width:60px;
-  height:60px;
-  margin:0 auto 15px;
-  background: linear-gradient(90deg, #2563eb 0%, #6d28d9 100%);
-  color:#fff;
-  border-radius:50%;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  font-size:1.5rem;
-}
+                .phone-number {
+                    font-size: 1.5rem;
+                }
 
-.feature-box{
-  background:#fff;
-  border:1px solid #e1e5e9;
-  border-radius:16px;
-  padding:25px 15px;
-  text-align:center;
-  height:100%;
-  transition:transform .25s,box-shadow .25s;
-}
+                .mb-5.d-flex {
+                    flex-direction: column;
+                    gap: 20px !important;
+                    align-items: center !important;
+                }
+            }
+        </style>
 
-.feature-box:hover{
-  transform:translateY(-4px);
-  box-shadow:0 8px 22px rgba(0,0,0,.1);
-}
+        <script>
+            function toggleLogout() {
+                const box = document.getElementById("logoutBox");
+                box.style.display =
+                    box.style.display === "block" ? "none" : "block";
+            }
 
-/* Responsive Design */
-@media (max-width: 1200px) {
-    .page-container {
-        width: 95% !important;
-        padding: 40px 30px !important;
-    }
-}
-
-@media (max-width: 768px) {
-    .page-container {
-        width: 95% !important;
-        padding: 30px 20px !important;
-    }
-    
-    .phone-number {
-        font-size: 2rem;
-    }
-    
-    .ai-agent-image {
-        width: 250px;
-    }
-    
-    .btn-call {
-        padding: 12px 30px;
-        font-size: 1rem;
-    }
-    
-    .headset-icon-container {
-        width: 70px;
-        height: 70px;
-    }
-    
-    .headset-icon-container .fa-headset {
-        font-size: 1.8rem;
-    }
-    
-    .phone-number-tile {
-        padding: 15px 20px;
-    }
-    
-    .phone-number {
-        font-size: 1.5rem;
-    }
-    
-    .mb-5.d-flex {
-        flex-direction: column;
-        gap: 20px !important;
-        align-items: center !important;
-    }
-}
-</style>
-
-<script>
-function toggleLogout() {
-  const box = document.getElementById('logoutBox');
-  box.style.display = box.style.display === 'block' ? 'none' : 'block';
-}
-
-// optional: close the pop-over when clicking outside
-document.addEventListener('click', function (e) {
-  const badge = document.querySelector('.user-badge');
-  const box   = document.getElementById('logoutBox');
-  if (!badge.contains(e.target) && !box.contains(e.target)) {
-    box.style.display = 'none';
-  }
-});
-</script>
-
-</body>
+            // optional: close the pop-over when clicking outside
+            document.addEventListener("click", function (e) {
+                const badge = document.querySelector(".user-badge");
+                const box = document.getElementById("logoutBox");
+                if (!badge.contains(e.target) && !box.contains(e.target)) {
+                    box.style.display = "none";
+                }
+            });
+        </script>
+    </body>
 </html>

@@ -1,17 +1,16 @@
-import re
-import json
-import time
-import requests
-from typing import List, Dict, Any
-import anthropic
 import hashlib
-import time
-import random
-import openai
+import json
 import os
-from enum import Enum
-import openai
+import random
+import re
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from enum import Enum
+from typing import Any, Dict, List
+
+import anthropic
+import openai
+import requests
 
 
 class APIProvider(Enum):
@@ -346,6 +345,7 @@ class ClaudeLikeDocumentProcessor:
             "document_catalog": {},
             "total_documents_available": 0,
         }
+        self.last_table_data = None  # Store parsed table for visualization
         self.available_tools = [
             {
                 "name": "search_files",
@@ -485,122 +485,258 @@ class ClaudeLikeDocumentProcessor:
                 print(f"Row {i}: {cells}")
             print("=== END TABLE DEBUG ===\n")
 
-    # Add these methods to your ClaudeLikeDocumentProcessor class
-    def _extract_numerical_data_from_response(self, response_text):
-        """Universal extraction that works with both Claude and GPT formats"""
-        import re
+    def parse_table_structure(self, response_text):
+        """
+        Parse markdown table preserving COMPLETE structure.
+        This replaces all the regex nonsense.
 
-        # Debug table structure
-        # self._debug_table_structure(response_text)
-        table_data = self._extract_table_column_data(
-            response_text, name_column_index=0, value_column_index=7
-        )
-        if table_data:
-            print(f"Extracted {len(table_data)} items via column extraction")
-            return {"table_column_data": table_data}
-
-        # Filter metadata FIRST
+        Returns:
+            dict: {
+                "headers": ["Column1", "Column2", ...],
+                "rows": [
+                    {"Column1": "value1", "Column2": "value2", ...},
+                    ...
+                ],
+                "raw_table": "original markdown table text"
+            }
+        """
         lines = response_text.split("\n")
-        skip_terms = [
-            "iterative",
-            "analysis complete",
-            "files accessed",
-            "session total",
-            "iteration",
-            "successfully processed",
-            "based on analysis",
-        ]
-        filtered_lines = [
-            line
-            for line in lines
-            if not any(term in line.lower() for term in skip_terms)
-        ]
-        clean_text = "\n".join(filtered_lines)
 
-        viz_data = {}
+        headers = []
+        rows = []
+        table_lines = []
+        in_table = False
 
-        patterns = {
-            # Markdown bullet/dash lists: - **Project Cost**: $3,648,615
-            "bullet_list_values": r"[-\*•]\s*\*?\*?([A-Za-z][A-Za-z\s]{3,40}?)\*?\*?:\s*\$?([\d,]+(?:\.\d+)?)",
-            # Table with project name and budget: | Rhinestone | $3,648,615 |
-            "project_name_budget": r"\|\s*\*?\*?([A-Za-z][A-Za-z\s\-\.\']{3,40}?)\*?\*?\s*\|(?:[^\|]*\|){6}\s*\$?([\d,]+(?:\.\d+)?)",
-            # Numbered lists: 1. Project Alpha: $2,500,000
-            "numbered_list": r"(?:\d+\.)\s*([A-Za-z][A-Za-z\s\-\.]{3,40}?):\s*\$?([\d,]+(?:\.\d+)?)",
+        for line in lines:
+            # Check if this line is part of a table
+            if "|" in line:
+                stripped = line.strip()
+
+                # Skip empty lines and separator rows (---)
+                if not stripped or all(c in "|-= " for c in stripped):
+                    if in_table:
+                        table_lines.append(line)
+                    continue
+
+                # Split into cells
+                cells = [c.strip() for c in line.split("|")]
+                # Remove empty first/last cells (from leading/trailing pipes)
+                cells = [c for c in cells if c.strip()]
+
+                if not cells:
+                    continue
+
+                # First row with actual content = headers
+                if not headers:
+                    headers = cells
+                    in_table = True
+                    table_lines.append(line)
+                    print(f"📋 Found table with {len(headers)} columns: {headers}")
+                else:
+                    # Data row - must match header count
+                    # Data row - handle mismatched columns gracefully
+                    if len(cells) == len(headers):
+                        # Perfect match - use as-is
+                        row_dict = dict(zip(headers, cells))
+                        rows.append(row_dict)
+                        table_lines.append(line)
+                    elif len(cells) < len(headers):
+                        # Row has fewer cells than headers - pad with "N/A"
+                        print(
+                            f"⚠️ Row has {len(cells)} cells, padding to {len(headers)} columns"
+                        )
+
+                        # Pad cells with N/A to match header count
+                        padded_cells = cells + ["N/A"] * (len(headers) - len(cells))
+                        row_dict = dict(zip(headers, padded_cells))
+                        rows.append(row_dict)
+                        table_lines.append(line)
+
+                        print(
+                            f"   Padded row: {list(row_dict.keys())[:5]} = {list(row_dict.values())[:5]}"
+                        )
+                    elif len(cells) > len(headers):
+                        # Row has more cells than headers - truncate
+                        print(
+                            f"⚠️ Row has {len(cells)} cells, truncating to {len(headers)} columns"
+                        )
+
+                        truncated_cells = cells[: len(headers)]
+                        row_dict = dict(zip(headers, truncated_cells))
+                        rows.append(row_dict)
+                        table_lines.append(line)
+                    else:
+                        print(f"❌ Skipping invalid row: {cells}")
+            elif in_table and not line.strip():
+                # Empty line after table = end of table
+                break
+
+        if not headers or not rows:
+            print("❌ No valid table found in response")
+            return None
+
+        print(f"✅ Parsed table: {len(headers)} columns × {len(rows)} rows")
+
+        return {
+            "headers": headers,
+            "rows": rows,
+            "raw_table": "\n".join(table_lines),
+            "row_count": len(rows),
         }
 
-        for pattern_name, pattern in patterns.items():
-            matches = re.findall(pattern, clean_text, re.MULTILINE | re.IGNORECASE)
+    def table_to_html(self, table_data):
+        """
+        Convert parsed table data to clean HTML.
 
-            if matches:
-                print(f"Pattern '{pattern_name}' found {len(matches)} matches")
-                processed_data = {}
+        Args:
+            table_data: Output from parse_table_structure()
 
-                for match in matches:
-                    try:
-                        name, value_str = match
-                        name = name.strip()
+        Returns:
+            str: HTML table string
+        """
+        if not table_data:
+            return None
 
-                        # Parse value
-                        if value_str.endswith("M"):
-                            value = float(value_str[:-1]) * 1000000
-                        elif value_str.endswith("K"):
-                            value = float(value_str[:-1]) * 1000
-                        else:
-                            value = float(
-                                value_str.replace(",", "")
-                                .replace("%", "")
-                                .replace("$", "")
-                            )
+        headers = table_data["headers"]
+        rows = table_data["rows"]
 
-                        # VALIDATION FILTERS
-                        # Skip metadata-like names
-                        metadata_terms = [
-                            "name",
-                            "employee",
-                            "total",
-                            "average",
-                            "iterative",
-                            "files",
-                            "session",
-                            "complete",
-                            "analysis",
-                            "accessed",
-                            "iterations",
-                            "using",
-                            "successful",
-                        ]
-                        if any(skip in name.lower() for skip in metadata_terms):
-                            print(f"  Skipping metadata: {name}")
-                            continue
+        # Build HTML
+        headers_html = "".join([f"<th>{h}</th>" for h in headers])
 
-                        # Name must be reasonable length
-                        if len(name) < 4 or len(name) > 50:
-                            continue
+        rows_html = ""
+        for row in rows:
+            cells_html = "".join([f"<td>{row.get(h, 'N/A')}</td>" for h in headers])
+            rows_html += f"<tr>{cells_html}</tr>\n"
 
-                        # For cost/budget queries, require realistic minimums
-                        if (
-                            "cost" in response_text.lower()
-                            or "budget" in response_text.lower()
-                        ):
-                            if value < 1000:  # Project costs should be > $1,000
-                                continue
+        html = f"""
+        <div class="table-responsive mt-3">
+            <table class="table table-hover table-striped table-bordered">
+                <thead class="table-dark">
+                    <tr>{headers_html}</tr>
+                </thead>
+                <tbody>
+                    {rows_html}
+                </tbody>
+            </table>
+        </div>
+        """
 
-                        # Value must be positive
-                        if value > 0:
-                            processed_data[name] = value
+        return html
 
-                    except (ValueError, IndexError) as e:
-                        print(f"  Skipping match due to error: {e}")
-                        continue
+    def validate_visualization_alignment(self, table_data, viz_html):
+        """
+        Validate that visualization headers match table headers.
+        """
+        if not table_data or not viz_html:
+            return True
 
-                # Only store if we have at least 1 valid data point
-                if processed_data and len(processed_data) >= 1:
-                    viz_data[pattern_name] = processed_data
-                    print(
-                        f"Stored {pattern_name}: {len(processed_data)} items - Sample: {list(processed_data.items())[:3]}"
-                    )
+        original_headers = table_data["headers"]
 
-        return viz_data if viz_data else None
+        # Extract headers from viz HTML (simple check)
+        viz_headers = []
+        for header in original_headers:
+            if header in viz_html:
+                viz_headers.append(header)
+
+        if len(viz_headers) < len(original_headers):
+            print(f"⚠️ VALIDATION WARNING:")
+            print(f"   Original headers: {original_headers}")
+            print(f"   Found in viz: {viz_headers}")
+            print(f"   Missing: {set(original_headers) - set(viz_headers)}")
+            return False
+
+        print(
+            f"✅ Validation passed: All {len(original_headers)} headers present in visualization"
+        )
+        return True
+
+    def extract_visualization_data(self, table_data, user_query):
+        """
+        Extract RELEVANT data for visualization from parsed table.
+
+        This replaces all the regex pattern matching nonsense.
+
+        Args:
+            table_data: Output from parse_table_structure()
+            user_query: The original user question
+
+        Returns:
+            dict: Ready for visualization with proper context
+        """
+        if not table_data:
+            return None
+
+        headers = table_data["headers"]
+        rows = table_data["rows"]
+
+        # Identify the "identifier" column (usually first column with names)
+        identifier_col = headers[0]  # Usually "Project Name", "Employee Name", etc.
+
+        # Find numeric columns
+        numeric_columns = []
+        for header in headers[1:]:  # Skip first column (names)
+            # Check if this column contains numeric data
+            sample_values = [row.get(header, "") for row in rows[:3]]
+
+            is_numeric = False
+            for val in sample_values:
+                # Try to parse as number
+                clean_val = (
+                    str(val).replace("$", "").replace(",", "").replace("%", "").strip()
+                )
+                try:
+                    float(clean_val)
+                    is_numeric = True
+                    break
+                except (ValueError, AttributeError):
+                    continue
+
+            if is_numeric:
+                numeric_columns.append(header)
+
+        print(f"📊 Found numeric columns: {numeric_columns}")
+
+        # Extract data
+        viz_data = {
+            "identifier_column": identifier_col,
+            "numeric_columns": numeric_columns,
+            "data": [],
+        }
+
+        for row in rows:
+            item = {"name": row.get(identifier_col, "Unknown"), "values": {}}
+
+            for num_col in numeric_columns:
+                raw_value = row.get(num_col, "")
+
+                # Parse numeric value
+                clean_value = (
+                    str(raw_value)
+                    .replace("$", "")
+                    .replace(",", "")
+                    .replace("%", "")
+                    .strip()
+                )
+
+                # Handle special cases
+                if clean_value.startswith("-"):
+                    sign = -1
+                    clean_value = clean_value[1:]
+                else:
+                    sign = 1
+
+                try:
+                    numeric_value = float(clean_value) * sign
+                    item["values"][num_col] = numeric_value
+                except (ValueError, AttributeError):
+                    item["values"][num_col] = 0
+
+            viz_data["data"].append(item)
+
+        print(f"✅ Extracted visualization data for {len(viz_data['data'])} items")
+        print(f"   Columns: {numeric_columns}")
+
+        return viz_data
 
     def _clean_extraction_name(self, name):
         """Clean names from table extractions"""
@@ -872,44 +1008,38 @@ class ClaudeLikeDocumentProcessor:
         # Store current data type
         self._last_data_type = current_data_type
 
-        # Extract new data
-        viz_data = self._extract_numerical_data_from_response(final_response)
+        # Extract new data using existing methods
+        viz_data = None
+        try:
+            if self.last_table_data:
+                viz_data = self.extract_visualization_data(
+                    self.last_table_data, user_query
+                )
+                if viz_data:
+                    print(
+                        f">>> EXTRACTED VIZ DATA: {viz_data.get('numeric_columns', [])}"
+                    )
+            else:
+                print("⚠️ No table data available for visualization")
+        except Exception as e:
+            print(f"❌ Visualization extraction failed: {e}")
+            import traceback
+
+            traceback.print_exc()
+            viz_data = None
 
         if viz_data:
-            print(f">>> EXTRACTED VIZ DATA: {list(viz_data.keys())}")
-            for key, data in viz_data.items():
-                if isinstance(data, dict):
-                    print(f">>>   {key}: {list(data.items())[:3]}")
-            # Store with type prefix to avoid conflicts
+            # The new format from extract_visualization_data is:
+            # {"identifier_column": "...", "numeric_columns": [...], "data": [...]}
+            # Store it directly - no need for pattern matching
             typed_key = f"{current_data_type}_{len(self.session_context.get('extracted_data_by_query', {}))}"
             self.session_context["extracted_data_by_query"][typed_key] = viz_data
-
-            # Update visualization-ready data with new data only
-            for pattern_name, data_dict in viz_data.items():
-                if isinstance(data_dict, dict):
-                    clean = {
-                        k: v
-                        for k, v in data_dict.items()
-                        if not any(
-                            meta in k.lower()
-                            for meta in (
-                                "iterative",
-                                "files accessed",
-                                "session total",
-                                "analysis complete",
-                                "tool call",
-                                "iteration",
-                            )
-                        )
-                    }
-                    self.session_context["visualization_ready_data"].update(clean)
-
             self.session_context["last_query_data"] = viz_data
 
-            print(f"📊 Stored {current_data_type} data: {list(viz_data.keys())}")
             print(
-                f"📊 Updated viz_ready_data: {list(self.session_context['visualization_ready_data'].keys())}"
+                f"📊 Stored {current_data_type} data with {len(viz_data.get('data', []))} items"
             )
+            print(f"   Numeric columns: {viz_data.get('numeric_columns', [])}")
         else:
             print("❌ No visualization data extracted")
 
@@ -997,6 +1127,8 @@ class ClaudeLikeDocumentProcessor:
             # Use threading instead of signal for timeout
             from concurrent.futures import (
                 ThreadPoolExecutor,
+            )
+            from concurrent.futures import (
                 TimeoutError as FutureTimeoutError,
             )
 
@@ -1350,6 +1482,8 @@ class ClaudeLikeDocumentProcessor:
             # Use ThreadPoolExecutor for timeout instead of signal
             from concurrent.futures import (
                 ThreadPoolExecutor,
+            )
+            from concurrent.futures import (
                 TimeoutError as FutureTimeoutError,
             )
 
@@ -1905,17 +2039,52 @@ class ClaudeLikeDocumentProcessor:
                |----------|----------|----------|
                | Data 1   | Data 2   | Data 3   |
 
-            📋 CRITICAL: WHEN LISTING PROJECTS/ENTITIES
-            ============================================
+            📋 CRITICAL: TABLE CREATION RULES
+            ==================================
 
-            When the user asks to "list", "show", or "enumerate" items:
+            🚨 ABSOLUTE REQUIREMENTS - NO EXCEPTIONS:
+            =========================================
 
-            🎯 IDENTIFY THE MAIN ENTITY:
-            - "list projects" → main entity = PROJECT NAMES
-            - "list employees" → main entity = EMPLOYEE NAMES
+            1. **COLUMN COUNT CONSISTENCY:**
+               - If you create 5 headers, EVERY row MUST have exactly 5 cells
+               - If you don't have data for a column, use "N/A", "--", or "Not Available"
+               - NEVER create a row with fewer cells than headers
+               - NEVER create a row with more cells than headers
 
-            ✅ TABLE SHOULD SHOW THE MAIN ENTITY:
-            Your table's FIRST COLUMN must show the main entity names!
+            2. **ONLY CREATE COLUMNS YOU HAVE DATA FOR:**
+               - If you only have: Name, Budget, Cost, Variance, Progress
+               - Then create ONLY 5 columns: | Name | Budget | Cost | Variance | Progress |
+               - DO NOT add extra columns like "Manager" or "Region" if you don't have that data!
+
+            3. **VERIFICATION BEFORE SUBMITTING:**
+               - Count the pipes (|) in your header row
+               - Count the pipes (|) in each data row
+               - They MUST be identical!
+               - Example:
+                 Header: | A | B | C |  → 4 pipes
+                 Row 1:  | 1 | 2 | 3 |  → 4 pipes ✅
+                 Row 2:  | X | Y |     → 3 pipes ❌ WRONG!
+
+            4. **NO PLACEHOLDER ROWS:**
+               - DO NOT create rows like: | -- | -- | -- |
+               - If you don't have data for an item, don't create a row for it!
+               - Only create rows for items you actually have data about
+
+            ✅ CORRECT EXAMPLE:
+            | Project Name | Budget | Actual Cost | Variance |
+            |--------------|--------|-------------|----------|
+            | Rhinestone   | $3.6M  | $8.4M       | -$148K   |
+            | Blue Bird    | $4.3M  | $9.1M       | -$85K    |
+
+            ❌ WRONG EXAMPLE:
+            | Project Name | Budget | Cost | Variance | Manager | Dept | Region |
+            |--------------|--------|------|----------|---------|------|--------|
+            | --           | --     |      |          |         |      |        |
+            | Rhinestone   | $3.6M  | $8.4M| -$148K   | 85%     |      |        |
+                                                      ↑ WRONG - Inconsistent columns!
+
+            ⚠️ If you're unsure about a column, DON'T CREATE IT!
+            ⚠️ Only create columns for data you ACTUALLY HAVE!
 
             🚨 CRITICAL TABLE RULES (MUST FOLLOW):
             ======================================
@@ -2306,6 +2475,23 @@ class ClaudeLikeDocumentProcessor:
                     )
                     if not isinstance(safe_response, str):
                         safe_response = str(safe_response)
+
+                    # NEW: Parse and store table structure before returning
+                    if "|" in safe_response:
+                        try:
+                            self.last_table_data = self.parse_table_structure(
+                                safe_response
+                            )
+                            if self.last_table_data:
+                                print(
+                                    f"✅ Stored table with {len(self.last_table_data['headers'])} columns for visualization"
+                                )
+                        except Exception as e:
+                            print(f"⚠️ Failed to parse table: {e}")
+                            self.last_table_data = None
+                    else:
+                        self.last_table_data = None
+
                     return safe_response
 
             except Exception as e:
@@ -2365,10 +2551,27 @@ class ClaudeLikeDocumentProcessor:
                 print(f"   Response length: {len(final_text)} characters")
                 print(f"   Files accessed: {successful_files}")
 
-                return (
+                # NEW: Parse and store table before returning
+                full_response = (
                     final_text
                     + f"\n\n[Analysis based on {successful_files} files across {iteration} iterations]"
                 )
+
+                if "|" in final_text:
+                    try:
+                        self.last_table_data = self.parse_table_structure(final_text)
+                        if self.last_table_data:
+                            print(
+                                f"✅ Stored table with {len(self.last_table_data['headers'])} columns"
+                            )
+                    except Exception as e:
+                        print(f"⚠️ Failed to parse table: {e}")
+                        self.last_table_data = None
+                else:
+                    self.last_table_data = None
+
+                return full_response
+
         except Exception as e:
             print(f"Final synthesis call failed: {e}")
 
@@ -2378,6 +2581,18 @@ class ClaudeLikeDocumentProcessor:
             and self._partial_response
             and len(self._partial_response.strip()) > 20
         ):
+            # NEW: Parse table from partial response
+            if "|" in self._partial_response:
+                try:
+                    self.last_table_data = self.parse_table_structure(
+                        self._partial_response
+                    )
+                except Exception as e:
+                    print(f"⚠️ Failed to parse partial table: {e}")
+                    self.last_table_data = None
+            else:
+                self.last_table_data = None
+
             return self._partial_response
         else:
             return f"Analysis completed after {max_iterations} iterations with {successful_files} files processed. Unable to generate final summary."

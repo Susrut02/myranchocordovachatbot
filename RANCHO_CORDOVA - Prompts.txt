@@ -1,0 +1,26 @@
+ENERGY EFFICIENCY
+
+1. What is the overall consumption trend in May?
+
+2. What is the total energy consumption in May?
+
+3. Which commercial customer has the maximum usage?
+
+4. What is the average consumption of residential customers?
+
+5. List residential customers whose usage is less than 400.
+
+
+CUSTOMER SERVICE
+
+1. Who should I contact for general customer service support?
+
+2. What is the process to start or stop city services?
+
+3. How does the city handle service outage reports?
+
+4. Which customer's service is scheduled to stop at the earliest?
+
+5. List customers whose payment plans were set.
+
+6. List all the departments of the city.

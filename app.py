@@ -1,40 +1,43 @@
+import json
 import os
+import random
 import re
 import threading
 import time
-import random
+from collections import defaultdict
+from typing import Any, Dict, List
+
+import anthropic
+import openai
+import requests
 from dotenv import load_dotenv
 from flask import (
     Flask,
-    render_template,
-    request,
-    redirect,
-    url_for,
     flash,
     jsonify,
     make_response,
+    redirect,
+    render_template,
+    request,
+    url_for,
 )
-from flask_login import LoginManager, UserMixin, login_user, login_required, logout_user
-import requests
-import json
-import anthropic, openai
-from collections import defaultdict
-from typing import List, Dict, Any
-from document_processors.claude_processor import ClaudeLikeDocumentProcessor
-from document_processors.specific_folder_reader import (
-    ProjectDocumentProcessor,
-    OperationsDocumentProcessor,
-)
+from flask_login import LoginManager, UserMixin, login_required, login_user, logout_user
+
 import document_processors.mcp_logic as mcp_logic
+from document_processors.claude_processor import ClaudeLikeDocumentProcessor
 from document_processors.mcp_logic import (
-    generate_table_description,
+    call_mcp_tool,
+    call_tool_with_sql,
     detect_visualization_intent,
     discover_tools,
-    parse_user_query,
-    call_tool_with_sql,
     generate_llm_response,
+    generate_table_description,
     generate_visualization,
-    call_mcp_tool,
+    parse_user_query,
+)
+from document_processors.specific_folder_reader import (
+    OperationsDocumentProcessor,
+    ProjectDocumentProcessor,
 )
 
 load_dotenv()
@@ -192,6 +195,11 @@ def dashboard(category):
     category_departments = {
         "public_services": [
             {"name": "FTB", "key": "ftb", "icon": "ftb.jpeg"},
+            {
+                "name": "Rancho Cordova",
+                "key": "ranchocordova",
+                "icon": "ranchocordova.jpeg",
+            },
             {"name": "Dept of Motor Vehicles", "key": "dmv", "icon": "dmv.jpeg"},
             {"name": "City of San Jose", "key": "sanjose", "icon": "sanjose.jpeg"},
             {"name": "Employment Development Dept", "key": "edd", "icon": "edd.jpeg"},
@@ -203,14 +211,14 @@ def dashboard(category):
                 "icon": "energy.jpeg",
             },
             {"name": "Fi$cal", "key": "fiscal", "icon": "fiscal.jpeg"},
-            {
-                "name": "Rancho Cordova",
-                "key": "ranchocordova",
-                "icon": "ranchocordova.jpeg",
-            },
         ],
         "energy": [
             {"name": "FTB", "key": "ftb", "icon": "ftb.jpeg"},
+            {
+                "name": "Rancho Cordova",
+                "key": "ranchocordova",
+                "icon": "ranchocordova.jpeg",
+            },
             {"name": "Dept of Motor Vehicles", "key": "dmv", "icon": "dmv.jpeg"},
             {"name": "City of San Jose", "key": "sanjose", "icon": "sanjose.jpeg"},
             {"name": "Employment Development Dept", "key": "edd", "icon": "edd.jpeg"},
@@ -222,14 +230,14 @@ def dashboard(category):
                 "icon": "energy.jpeg",
             },
             {"name": "Fi$cal", "key": "fiscal", "icon": "fiscal.jpeg"},
-            {
-                "name": "Rancho Cordova",
-                "key": "ranchocordova",
-                "icon": "ranchocordova.jpeg",
-            },
         ],
         "health": [
             {"name": "FTB", "key": "ftb", "icon": "ftb.jpeg"},
+            {
+                "name": "Rancho Cordova",
+                "key": "ranchocordova",
+                "icon": "ranchocordova.jpeg",
+            },
             {"name": "Dept of Motor Vehicles", "key": "dmv", "icon": "dmv.jpeg"},
             {"name": "City of San Jose", "key": "sanjose", "icon": "sanjose.jpeg"},
             {"name": "Employment Development Dept", "key": "edd", "icon": "edd.jpeg"},
@@ -241,11 +249,6 @@ def dashboard(category):
                 "icon": "energy.jpeg",
             },
             {"name": "Fi$cal", "key": "fiscal", "icon": "fiscal.jpeg"},
-            {
-                "name": "Rancho Cordova",
-                "key": "ranchocordova",
-                "icon": "ranchocordova.jpeg",
-            },
         ],
     }
 
@@ -260,6 +263,7 @@ def dashboard(category):
         "dashboard.html",
         departments=departments,
         category_name=category_names.get(category, "Unknown"),
+        category=category,  # Add this so template can pass it
     )
 
 
@@ -347,12 +351,9 @@ def modules(dept):
     )
 
 
-@app.route("/agent_catalog/<cat>/<dept>")
-@login_required
-def agent_catalog(cat, dept):
-    dept_display = dept.upper()
-
-    agents = [
+# Department-specific agent configurations
+DEPARTMENT_AGENTS = {
+    "ftb": [
         {"name": "Enterprise Q&A:<br>PMO Agent", "route": "qa_projects"},
         {"name": "Enterprise Q&A:<br>Operational Agent", "route": "qa_operations"},
         {"name": "Refund & Filing<br>Assistant", "route": "oops"},
@@ -361,7 +362,42 @@ def agent_catalog(cat, dept):
         {"name": "Identity Verification &<br>Fraud Triage Agent", "route": "oops"},
         {"name": "Correspondence Intake,<br>Summarization & Routing", "route": "oops"},
         {"name": "Case Dossier &<br>Audit Prep Agent", "route": "oops"},
-    ]
+    ],
+    "ranchocordova": [
+        {
+            "name": "Energy Efficiency<br>Agent",
+            "route": "rancho_energy",
+            "icon": "energy_agent_ranchocordovapng",
+        },
+        {
+            "name": "Customer Service<br>Agent",
+            "route": "rancho_customer_service",
+            "icon": "customer_service_ranchocordova.png",
+        },
+    ],
+    # Add more departments as needed
+}
+
+
+@app.route("/agent_catalog/<cat>/<dept>")
+@login_required
+def agent_catalog(cat, dept):
+    dept_display_names = {
+        "ftb": "FTB",
+        "ranchocordova": "City of Rancho Cordova",
+        "dmv": "DMV",
+        "sanjose": "San Jose",
+        "edd": "EDD",
+        "calpers": "CalPERS",
+        "cdfa": "CDFA",
+        "energy": "Office of Energy Infrastructure",
+        "fiscal": "Fi$cal",
+    }
+
+    dept_display = dept_display_names.get(dept, dept.upper())
+
+    # Get agents for this department
+    agents = DEPARTMENT_AGENTS.get(dept, [])
 
     return render_template(
         "agent_catalog.html",
@@ -370,6 +406,130 @@ def agent_catalog(cat, dept):
         dept_display=dept_display,
         agents=agents,
     )
+
+
+@app.route("/rancho_energy")
+@login_required
+def rancho_energy():
+    """Rancho Cordova Energy Efficiency Agent"""
+    category = request.args.get("cat", "public_services")
+    dept = "ranchocordova"
+    dept_display = "City of Rancho Cordova"
+    agent_name = "Energy Efficiency Agent"
+
+    return render_template(
+        "rancho_agent_chat.html",
+        category=category,
+        dept=dept,
+        dept_display=dept_display,
+        agent_name=agent_name,
+        agent_type="energy",
+    )
+
+
+@app.route("/rancho_customer_service")
+@login_required
+def rancho_customer_service():
+    """Rancho Cordova Customer Service Agent"""
+    category = request.args.get("cat", "public_services")
+    dept = "ranchocordova"
+    dept_display = "City of Rancho Cordova"
+    agent_name = "Customer Service Agent"
+
+    return render_template(
+        "rancho_agent_chat.html",
+        category=category,
+        dept=dept,
+        dept_display=dept_display,
+        agent_name=agent_name,
+        agent_type="customer_service",
+    )
+
+
+@app.route("/rancho_agent_api", methods=["POST"])
+@login_required
+def rancho_agent_api():
+    """API endpoint for Rancho Cordova chatbots"""
+    try:
+        data = request.json
+        query = data.get("query", "")
+
+        if not query or not query.strip():
+            return jsonify({"answer": "Please provide a valid question."})
+
+        from src.ranchocordova.chatbot import generate_answer
+
+        # IMPORTANT: generate_answer must return {"answer": "...", "rows": [...]}
+        result = generate_answer(query)
+        answer_text = result.get("answer", "")
+        rows = result.get("rows")  # list of dicts
+
+        html_table = None
+        html_visualization = None
+        has_visualization = False
+
+        # ------ TABLE HANDLING ------
+        if rows:
+            import pandas as pd
+
+            df = pd.DataFrame(rows)
+
+            headers = "".join([f"<th>{c}</th>" for c in df.columns])
+            body_rows = "".join(
+                [
+                    "<tr>" + "".join([f"<td>{v}</td>" for v in row]) + "</tr>"
+                    for row in df.values
+                ]
+            )
+
+            html_table = f"""
+                <div class="mt-2 table-responsive">
+                    <table class="table table-hover" id="data-table">
+                        <thead><tr>{headers}</tr></thead>
+                        <tbody>{body_rows}</tbody>
+                    </table>
+                </div>
+            """
+
+        # ------ VISUALIZATION ------
+        if rows and detect_visualization_intent(query) == "Yes":
+            viz_data = {
+                "headers": list(df.columns),
+                "rows": df.to_dict(orient="records"),
+                "row_count": len(df),
+            }
+
+            html_visualization = generate_visualization(
+                data=viz_data,
+                user_query=query,
+                tool="RanchoCordova",
+                table_structure=viz_data,
+            )
+
+            if html_visualization:
+                has_visualization = True
+
+        return jsonify(
+            {
+                "answer": answer_text,
+                "html_table": html_table,
+                "html_visualization": html_visualization,
+                "has_visualization": has_visualization,
+                "source": "rancho_cordova",
+            }
+        )
+
+    except Exception as e:
+        print(f"Error: {e}")
+        return jsonify(
+            {
+                "answer": f"I encountered an error: {str(e)}",
+                "html_table": None,
+                "html_visualization": None,
+                "has_visualization": False,
+                "source": "error",
+            }
+        ), 500
 
 
 @app.route("/insights_api", methods=["POST"])
@@ -594,7 +754,7 @@ def qa_api():
 
         print(f"📝 Step 4: Response length: {len(response)} chars")
 
-        # Check what data is actually being extracted
+        # Check if visualization is needed
         should_visualize = detect_visualization_intent(query) == "Yes" or any(
             keyword in query.lower()
             for keyword in ["budget", "cost", "project", "data", "numbers"]
@@ -602,61 +762,66 @@ def qa_api():
         print(f"🎯 Step 5: Should visualize: {should_visualize}")
 
         html_visualization = None
-        viz_data = None  # Initialize outside the if block
+        html_table = None
+        viz_data = None
 
-        # USE THE SAME APPROACH AS OPERATIONS
-        if should_visualize:
-            # First try the main extraction method
-            viz_data = project_processor._extract_numerical_data_from_response(response)
+        # NEW APPROACH: Use parsed table structure
+        if (
+            should_visualize
+            and hasattr(project_processor, "last_table_data")
+            and project_processor.last_table_data
+        ):
+            table_data = project_processor.last_table_data
+            print(
+                f"✅ Using parsed table: {len(table_data['headers'])} columns × {table_data['row_count']} rows"
+            )
+            print(f"   Headers: {table_data['headers']}")
 
-            if viz_data:
-                total_items = sum(
-                    len(v) if isinstance(v, dict) else 1 for v in viz_data.values()
-                )
+            # Generate HTML table (properly aligned)
+            html_table = project_processor.table_to_html(table_data)
+
+            # Extract visualization data WITH context
+            viz_data = project_processor.extract_visualization_data(table_data, query)
+
+            if viz_data and len(viz_data["data"]) > 0:
                 print(
-                    f"Visualization extracting {total_items} data points from final response"
+                    f"📊 Generating visualization with {len(viz_data['numeric_columns'])} numeric columns"
                 )
+                print(f"   Columns: {viz_data['numeric_columns']}")
 
                 try:
-                    # Convert to MCP format (same as operations)
-                    data_rows = []
-                    for pattern_name, data_dict in viz_data.items():
-                        if isinstance(data_dict, dict):
-                            for item_name, value in data_dict.items():
-                                data_rows.append(
-                                    {
-                                        "category": pattern_name.replace(
-                                            "_", " "
-                                        ).title(),
-                                        "item": item_name,
-                                        "value": value,
-                                    }
-                                )
+                    html_visualization = mcp_logic.generate_visualization(
+                        data=viz_data,
+                        user_query=query,
+                        tool="Projects_GoogleDrive",
+                        table_structure=table_data,  # Pass full table context!
+                    )
 
-                    if data_rows:
-                        source_label = (
-                            "Projects_GoogleDrive_Fallback"
-                            if not project_processor._extract_numerical_data_from_response(
-                                response
-                            )
-                            else "Projects_GoogleDrive"
-                        )
-                        html_visualization = mcp_logic.generate_visualization(
-                            data_rows, query, source_label
-                        )
-                        print(
-                            f"Generated project visualization: {html_visualization is not None}"
-                        )
+                    if html_visualization:
+                        print(f"✅ Generated visualization successfully")
                     else:
-                        print("No valid data rows created for visualization")
-                        html_visualization = None
+                        print(f"⚠️ Visualization generation returned None")
+
                 except Exception as viz_error:
-                    print(f"Project visualization error: {viz_error}")
+                    print(f"❌ Visualization error: {viz_error}")
+                    import traceback
+
+                    traceback.print_exc()
                     html_visualization = None
             else:
-                print("No project visualization data found in response")
-                # Debug: print first 300 chars of response to see what we're working with
-                print(f"Response preview: {response[:300]}")
+                print(f"⚠️ No numeric data found for visualization")
+                print(f"   Table had {len(table_data['rows'])} rows")
+        else:
+            print(f"ℹ️ No table data available for visualization")
+            if should_visualize:
+                print(
+                    f"   Reason: last_table_data = {getattr(project_processor, 'last_table_data', 'not set')}"
+                )
+
+            # Fallback: Try to extract table from response text
+            if "|" in response:
+                print("   Attempting direct table extraction from response...")
+                html_table = extract_and_format_table(response)
 
         print(
             "DEBUG returning response type:",
@@ -686,8 +851,9 @@ def qa_api():
         # Use make_response for explicit UTF-8 encoding
         from flask import make_response
 
-        html_table = None
-        if "table" in response.lower() or "|" in response:
+        # html_table is now set above in the visualization section
+        # Only generate it here if not already set
+        if html_table is None and ("table" in response.lower() or "|" in response):
             html_table = extract_and_format_table(response)
 
         response_data = {
@@ -695,7 +861,7 @@ def qa_api():
             "html_table": html_table,
             "html_visualization": html_visualization,
             "has_visualization": html_visualization is not None,
-            "source": "projects_drive_with_mcp_viz",
+            "source": "projects_drive_proper_parsing",  # Changed name
         }
 
         resp = make_response(jsonify(response_data))
@@ -796,9 +962,26 @@ def qa_operations_endpoint():
         response = operations_processor.process_query_iteratively(query)
 
         # Try to extract visualization data from the response
-        viz_data = operations_processor._extract_numerical_data_from_response(response)
+        viz_data = None
         html_table = None
         html_visualization = None
+
+        try:
+            if (
+                hasattr(operations_processor, "last_table_data")
+                and operations_processor.last_table_data
+            ):
+                print(
+                    f"✅ Found parsed table with {len(operations_processor.last_table_data['headers'])} columns"
+                )
+                viz_data = operations_processor.extract_visualization_data(
+                    operations_processor.last_table_data, query
+                )
+            else:
+                print("ℹ️ No table data found")
+        except Exception as e:
+            print(f"⚠️ Visualization extraction failed: {e}")
+            viz_data = None
 
         # If we have tabular data in the response, try to create an HTML table
         if "table" in response.lower() or "|" in response:

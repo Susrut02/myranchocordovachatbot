@@ -145,7 +145,7 @@
 
     .dashboard-tile img {
         width: 140px !important;
-        height: 100px !important;
+        height: 90px !important;
     }
 
     .module-icon {
@@ -253,7 +253,7 @@
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
-    border: 2px solid #888a90 !important;
+    border: 1px solid #888a90 !important;
     border-radius: 15px !important;
     background: white !important;
 }

@@ -117,23 +117,19 @@ footer small{color:#6c757d;letter-spacing:.4px}
                 <img src="{{ url_for('static', filename='llm.png') }}" alt="Logo" style="height:55px">
             </a>
         </div>
-            <a href="{{ url_for('dashboard', category=category) }}" class="back-link">
-                <b>Dashboard | {{ dept_display }} </b>
-            </a>
 
-<!-- Admin badge + dropdown -->
-<div class="position-relative">
-  <div class="user-badge" onclick="toggleLogout()">
-    <div class="user-letter">A</div>
-    <span class="text-dark fw-500">Admin</span>
-    <i class="fa fa-chevron-down small text-muted"></i>
-  </div>
-  <div class="logout-popover" id="logoutBox">
-    <a href="{{ url_for('logout') }}">
-      <i class="fa fa-door-open"></i><span>Logout</span>
-    </a>
-  </div>
-</div>
+        <!-- Admin badge + dropdown -->
+        <div class="position-relative">
+          <div class="user-badge" onclick="toggleLogout()">
+            <span class="text-dark fw-500">Admin</span>
+            <i class="fa fa-chevron-down small text-muted"></i>
+          </div>
+          <div class="logout-popover" id="logoutBox">
+            <a href="{{ url_for('logout') }}">
+              <i class="fa fa-door-open"></i><span>Logout</span>
+            </a>
+          </div>
+        </div>
 
     </div>
 </nav>

@@ -1,15 +1,22 @@
 # mcp_logic.py
 
-import os, re, json, ast, asyncio, base64, requests
-import pandas as pd
+import ast
+import asyncio
+import base64
+import json
+import os
+import re
 from io import BytesIO
-from PIL import Image
+
+import pandas as pd
+import requests
 from anthropic import Anthropic
 from dotenv import load_dotenv
-from langchain_openai import ChatOpenAI
-from langchain_core.messages import HumanMessage, SystemMessage
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
+from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_openai import ChatOpenAI
+from PIL import Image
 
 # Load environment variables
 load_dotenv()
@@ -255,88 +262,130 @@ Please respond naturally and reference prior conversation context where helpful.
             return f"Successfully updated record in {tool}."
         elif action == "delete":
             return f"Successfully deleted record from {tool}."
-        elif action == "describe":
-            return f"Successfully retrieved table schema from {tool}."
-        else:
-            return f"Operation completed successfully using {tool}."
+def generate_visualization(
+    data: dict, user_query: str, tool: str, table_structure: dict = None
+):
+    """
+    Generate visualization with PROPER CONTEXT.
 
-
-# ---------- Visualization ----------
-def generate_visualization(data: any, user_query: str, tool: str) -> tuple:
+    Args:
+        data: Extracted visualization data with structure:
+            {
+                "identifier_column": "Project Name",
+                "numeric_columns": ["Budget", "Actual Cost"],
+                "data": [
+                    {"name": "Project A", "values": {"Budget": 1000, "Actual Cost": 1200}},
+                    ...
+                ]
+            }
+        user_query: User's original question
+        tool: Tool name
+        table_structure: FULL parsed table (headers + all rows)
+    """
     if not anthropic_client:
-        return None, None  # Returns a tuple of Nones if the client is not initialized
+        return None
 
-    context = {
-        "user_query": user_query,
-        "tool": tool,
-        "data_type": type(data).__name__,
-        "data_sample": data[:5] if isinstance(data, list) and len(data) > 0 else data,
-    }
+    # Extract meaningful context
+    identifier_col = data.get("identifier_column", "Name")
+    numeric_cols = data.get("numeric_columns", [])
+    items = data.get("data", [])
+
+    if not items or not numeric_cols:
+        print("⚠️ No valid data for visualization")
+        return None
 
     system_prompt = """
-    You are a JavaScript dashboard designer and visualization expert.
+    You are a data visualization expert creating interactive dashboards.
 
-    ⚡ ALWAYS!!! generate a FULL, self-contained HTML document with:
-    - <!DOCTYPE html>, <html>, <head>, <body>, and </html> tags included.
-    - <style> for modern responsive CSS (gradient backgrounds, glassmorphism cards, shadows, rounded corners).
-    - <script> with all JavaScript logic inline (no external JS files except Chart.js).
-    - At least two charts (bar, pie, or line) using Chart.js (CDN: https://cdn.jsdelivr.net/npm/chart.js).
-    - Summary stat cards (totals, averages, trends).
-    - Optional dynamic lists or tables derived from the data.
-    - Smooth animations, styled tooltips, and responsive resizing.
+    CRITICAL RULES:
+    1. You will receive STRUCTURED data with:
+       - Identifier column (e.g., "Project Name")
+       - Numeric columns (e.g., "Budget", "Actual Cost")
+       - Complete data for all items
 
-    📌 RULES:
-    1. Output ONLY raw HTML, CSS, and JS (no markdown, no explanations).
-    2. Charts must have fixed max height (350–400px).
-    3. The document is INVALID unless it ends with </html>. Do not stop early.
-    4. Always close all opened tags and brackets in HTML, CSS, and JS.
-    5. The final deliverable must run directly in a browser without edits.
+    2. Your visualization MUST:
+       - Use the EXACT column names provided
+       - Create charts that show RELEVANT comparisons
+       - Include a data table with ALL columns
+       - Use Chart.js from CDN
 
-    🎨 Design:
-    - Use a clean dashboard layout with cards, charts, and tables.
-    - Gradient backgrounds, glassmorphism effects, shadows, rounded corners.
-    - Gradient or neon text for headings and KPI values.
-    - Responsive layout for both desktop and mobile.
+    3. DO NOT:
+       - Invent column names not in the data
+       - Plot irrelevant metrics
+       - Misalign data with headers
 
-    ❌ Never truncate output.
-    ✅ Always finish the document properly with </html>.
+    4. Output COMPLETE HTML document with:
+       - <!DOCTYPE html> and proper structure
+       - Inline CSS for styling
+       - Inline JavaScript with Chart.js
+       - End with </html>
     """
 
+    # Build detailed context
     user_prompt = f"""
-    Create an interactive visualization for this data:
+    Create an interactive dashboard for this data:
 
-    User Query: "{user_query}"
-    Tool Used: {tool}
-    Data Type: {context["data_type"]}
-    Data Sample: {json.dumps(context["data_sample"], indent=2)}
+    USER QUERY: "{user_query}"
+    DATA SOURCE: {tool}
 
-    📌 Requirements:
-    - Return a COMPLETE, browser-ready HTML document.
-    - Include <style> and <script> inline.
-    - Close all tags properly.
-    - End ONLY with </html>.
-    Generate a comprehensive visualization that helps understand the data.
-    Focus on the most important insights from the query.
-    Make sure charts have fixed heights and don't overflow.
+    TABLE STRUCTURE:
+    - Identifier Column: "{identifier_col}"
+    - Numeric Columns: {", ".join(f'"{col}"' for col in numeric_cols)}
+    - Number of Items: {len(items)}
+
+    SAMPLE DATA (first 3 items):
+    {json.dumps(items[:3], indent=2)}
+
+    FULL TABLE (for reference):
+    {json.dumps(table_structure, indent=2) if table_structure else "Not available"}
+
+    REQUIREMENTS:
+    1. Create a bar chart comparing {numeric_cols[0]} across all {identifier_col}s
+    2. If there are multiple numeric columns, create a grouped/stacked bar chart
+    3. Include a data table showing ALL columns from the original table
+    4. Add summary cards showing totals/averages for each numeric column
+    5. Use the EXACT column names - don't rename them!
+
+    CRITICAL: The table in your visualization MUST have these EXACT headers:
+    {json.dumps(table_structure["headers"]) if table_structure else [identifier_col] + numeric_cols}
+
+    And the data MUST align perfectly with these headers.
+
+    Generate a complete, working HTML dashboard.
     """
 
     try:
         resp = anthropic_client.messages.create(
             model="claude-3-7-sonnet-20250219",
-            max_tokens=6000,
+            max_tokens=8000,  # Increased for more complete output
             system=system_prompt,
             messages=[{"role": "user", "content": user_prompt}],
         )
+
         viz_code = resp.content[0].text.strip()
-        print("LLM successfully generated visualization code.")
+
+        # Validation: Check if it's complete HTML
+        if not viz_code.endswith("</html>"):
+            print("⚠️ Visualization HTML incomplete, attempting to fix...")
+            viz_code += "\n</body>\n</html>"
+
+        print("✅ Generated visualization with proper table structure")
         return viz_code
+
     except Exception as e:
-        print(f"Error in LLM visualization generation: {e}")
+        print(f"❌ Visualization generation error: {e}")
         import traceback
 
         traceback.print_exc()
         return None
 
+        return viz_code
+
+    except Exception as e:
+        print(f"❌ Visualization generation error: {e}")
+        import traceback
+        traceback.print_exc()
+        return None
 
 # Updated generate_table_description function
 def generate_table_description(

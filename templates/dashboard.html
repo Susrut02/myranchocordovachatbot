@@ -121,7 +121,6 @@ footer small{color:#6c757d;letter-spacing:.4px}
 <!-- Admin badge + dropdown -->
 <div class="position-relative">
   <div class="user-badge" onclick="toggleLogout()">
-    <div class="user-letter">A</div>
     <span class="text-dark fw-500">Admin</span>
     <i class="fa fa-chevron-down small text-muted"></i>
   </div>
@@ -157,7 +156,11 @@ footer small{color:#6c757d;letter-spacing:.4px}
 
 {% for dept in departments %}
     <div class="col d-flex justify-content-center" style="padding: 10px 4px;">
-        <a href="{{ url_for('modules', dept=dept.key, cat=request.path.split('/')[-1]) }}" style="text-decoration:none;">
+        {% if dept.key == 'ranchocordova' %}
+            <a href="{{ url_for('agent_catalog', cat=category, dept=dept.key, dept_display='City of Rancho Cordova') }}">
+        {% else %}
+            <a href="{{ url_for('modules', dept=dept.key, cat=category) }}">
+        {% endif %}
             <div class="card dashboard-tile">
                 <img src="{{ url_for('static', filename='icons/' + dept.icon) }}"
                     alt="{{ dept.name }}">

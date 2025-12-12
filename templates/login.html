@@ -14,8 +14,8 @@
         /* --------- layout helpers --------- */
         html,body{height:100%}
         .split-row{min-height:100vh;display:flex;align-items:stretch}
-        .left-pane{background:#f8f9fa;display:flex;flex-direction:column;justify-content:center;align-items:center;position:relative}
-        .right-pane{background:#437ed4;display:flex;align-items:center;justify-content:center;color:#fff}
+        .left-pane{display:flex;flex-direction:column;justify-content:center;align-items:center;position:relative}
+        .right-pane{background:#f8f9fa;display:flex;align-items:center;justify-content:center;color:#fff}
         .logo-tl{position:absolute;top:2rem;left:2rem;width:140px}
         .amico-ctr{width:280px}
 
@@ -27,69 +27,82 @@
 
 <div class="row g-0 split-row">
     <!-- ========== LEFT HALF ========== -->
-    <div class="col-md-6 left-pane">
-        <img src="{{ url_for('static', filename='llm.png') }}" alt="LLM logo" class="logo-tl">
-        <img src="{{ url_for('static', filename='amico.png') }}" alt="user keyboard illustration" class="amico-ctr">
+    <div class="col-md-6 left-pane"
+         style="background:url('{{ url_for('static', filename='Rectangle FTB login.png') }}') center/cover no-repeat;
+                position:relative">
+
+      <div class="d-flex flex-column justify-content-center align-items-center h-100"
+           style="position:relative; z-index:2">
+        <h1 class="text-white fw-bold text-center px-4"
+            style="font-size:2.2rem; letter-spacing:.5px">
+          Welcome to LLMAtScale.AI
+        </h1>
+        <br>
+        <h1 class="text-white fw-bold text-center px-4"
+            style="font-size:1.1rem; letter-spacing:.5px">
+             Multi-Agent Orchestration for the Enterprise
+        </h1>
+      </div>
     </div>
 
-    <!-- ========== RIGHT HALF (with the original card) ========== -->
-<!-- ========== RIGHT HALF ========== -->
-<div class="col-md-6 right-pane d-flex align-items-center">
-  <div class="w-100">                       <!-- full column width -->
+    <!-- ========== RIGHT HALF (white, no card box) ========== -->
+    <div class="col-md-6 right-pane d-flex flex-column bg-white px-5 py-4">
 
-    <!-- wider white line 1 -->
-    <div class="text-white fw-bold text-center mb-2" style="font-size: 1.35rem; letter-spacing: .3px;">
-      Multi-Agent Orchestration for the Enterprise
-    </div>
+      <!-- 1. logo top-left -->
+      <img src="{{ url_for('static', filename='llm.png') }}"
+           alt="LLMAtScale logo" style="width:140px; align-self:flex-start">
 
-    <!-- white line 2 -->
-    <div class="text-white text-center mb-4" style="font-size: 1.1rem;">
-      Login to the Account
-    </div>
+      <!-- 2. vertical spacer -->
+      <div class="flex-fill d-flex align-items-center justify-content-center w-100">
+        <div class="w-100" style="max-width:420px;height:515px">
 
-    <!-- login card – centred horizontally -->
-    <div class="card shadow login-card mx-auto">
-      <h5 class="card-title text-center">Log in</h5>
+          <h4 class="fw-bold mb-3" style="color:black;text-align: center;padding-bottom: 25px;">Login to the account</h4>
 
-      {% with messages = get_flashed_messages(with_categories=true) %}
-        {% if messages %}
-          {% for category, msg in messages %}
-            <div class="alert alert-{{ category }}">{{ msg }}</div>
-          {% endfor %}
-        {% endif %}
-      {% endwith %}
+          {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+              {% for category, msg in messages %}
+                <div class="alert alert-{{ category }} alert-sm">{{ msg }}</div>
+              {% endfor %}
+            {% endif %}
+          {% endwith %}
 
-      <form method="POST">
-        <div class="mb-3">
-          <label for="username" class="form-label">Username</label>
-          <input type="text" class="form-control" id="username" name="username" required autofocus>
+          <!-- 3. form -->
+          <form method="POST" class="mb-3">
+            <div class="mb-3" style="font-size:x-large">
+              <label for="username" class="form-label small text-muted mb-1"><strong>Username</strong></label>
+              <input type="text" class="form-control form-control-lg" id="username"
+                     name="username" placeholder="Enter username" required autofocus>
+            </div>
+
+            <div class="mb-3" style="font-size:x-large">
+              <label for="password" class="form-label small text-muted mb-1"><strong>Password</strong></label>
+              <input type="password" class="form-control form-control-lg" id="password"
+                     name="password" placeholder="Enter password" required>
+            </div>
+
+            <!-- forgot link -->
+            <div class="text-end mb-3">
+              <a href="#" class="small text-decoration-none">Forgot password?</a>
+            </div>
+
+            <!-- login button (logo-green) -->
+            <button type="submit" class="btn w-100 fw-semibold text-white mb-3"
+                    style="background:#10B981; border-radius:6px">Login</button>
+          </form>
+
+          <!-- 4. checkboxes -->
+          <div class="form-check mb-2">
+            <input class="form-check-input" type="checkbox" id="guardrails" checked>
+            <label class="form-check-label small" for="guardrails" style="color: black;">Enable guardrails</label>
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="roll-level-security" checked>
+            <label class="form-check-label small" for="roll-level-security" style="color: black;">Enable role level security</label>
+          </div>
+
         </div>
-
-        <div class="mb-3">
-          <label for="password" class="form-label">Password</label>
-          <input type="password" class="form-control" id="password" name="password" required>
-        </div>
-
-        <button type="submit" class="btn btn-primary w-100 mb-3">Log in →</button>
-      </form>
-
-      <div class="text-end forgot-password">
-        <a href="#" class="small text-decoration-none">Forgot password?</a>
       </div>
-
-      <div class="form-check">
-        <input class="form-check-input" type="checkbox" id="guardrails" checked>
-        <label class="form-check-label" for="guardrails">Enable Guardrails</label>
-      </div>
-
-      <div class="form-check">
-        <input class="form-check-input" type="checkbox" id="roll-level-security" checked>
-        <label class="form-check-label" for="roll-level-security">Enable Role Level Security</label>
-      </div>
-    </div><!-- /card -->
-
-  </div><!-- /wrapper -->
-</div><!-- /right-pane -->
+    </div>
 
 </body>
 </html>
